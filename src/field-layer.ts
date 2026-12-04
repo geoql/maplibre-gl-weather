@@ -3,6 +3,7 @@ import type {
   CustomRenderMethodInput,
   Map as MaplibreMap,
 } from 'maplibre-gl';
+import { link } from './gl';
 import { buildRamp } from './palette';
 import {
   globeProgramSource,
@@ -61,41 +62,6 @@ const UNIFORMS = [
   'u_uv_origin',
   'u_uv_scale',
 ] as const;
-
-function compile(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string,
-): WebGLShader {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error('could not create a shader');
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    throw new Error(`weather layer shader failed: ${log ?? 'unknown'}`);
-  }
-  return shader;
-}
-
-function link(
-  gl: WebGL2RenderingContext,
-  vertex: string,
-  fragment: string,
-): WebGLProgram {
-  const program = gl.createProgram();
-  if (!program) throw new Error('could not create a program');
-  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertex));
-  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragment));
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(`weather layer program failed: ${log ?? 'unknown'}`);
-  }
-  return program;
-}
 
 const clamp01 = (value: number): number =>
   Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0;
@@ -347,7 +313,9 @@ export class WeatherFieldLayer implements CustomLayerInterface {
       vertex: fieldVertex,
       fragment: fieldFragment,
     });
-    const program = link(gl, source.vertex, source.fragment);
+    const program = link(gl, source.vertex, source.fragment, undefined, [
+      'a_pos',
+    ]);
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
     for (const name of UNIFORMS) {
       uniforms[name] = gl.getUniformLocation(program, name);
