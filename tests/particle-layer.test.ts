@@ -58,6 +58,6 @@ describe('WindParticleLayer advection', () => {
   });
   it('is custom and keeps its id', () => {
     expect(layer.type).toBe('custom');
-    expect(layer.id).toBe('geolith-weather-particles');
+    expect(layer.id).toBe('maplibre-gl-weather-particles');
   });
 });

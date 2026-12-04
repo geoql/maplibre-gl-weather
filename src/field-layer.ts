@@ -17,7 +17,7 @@ import type { Grid } from './types';
 
 /** Options for {@link WeatherFieldLayer}. */
 export interface FieldLayerOptions {
-  /** Layer id; defaults to `'geolith-weather-field'`. */
+  /** Layer id; defaults to `'maplibre-gl-weather-field'`. */
   readonly id?: string;
   /** One frame, or two to blend between forecast hours. */
   readonly frames: readonly Grid[];
@@ -95,7 +95,7 @@ export class WeatherFieldLayer implements CustomLayerInterface {
   private rampKey = '';
 
   constructor(options: FieldLayerOptions) {
-    this.id = options.id ?? 'geolith-weather-field';
+    this.id = options.id ?? 'maplibre-gl-weather-field';
     if (options.frames.length > 2) {
       throw new Error('WeatherFieldLayer blends at most two frames');
     }

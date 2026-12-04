@@ -13,7 +13,7 @@ import type { Grid } from './types';
 
 /** Options for {@link WindParticleLayer}. */
 export interface ParticleLayerOptions {
-  /** Layer id; defaults to `'geolith-weather-particles'`. */
+  /** Layer id; defaults to `'maplibre-gl-weather-particles'`. */
   readonly id?: string;
   /** Eastward wind in m/s. */
   readonly u: Grid;
@@ -62,6 +62,15 @@ const UPDATE_UNIFORMS = [
 
 const DRAW_UNIFORMS = [
   ...UPDATE_UNIFORMS,
+  // The draw pass calls projectTile(), so it needs MapLibre's own projection
+  // uniforms; the update pass never projects and does not.
+  'u_projection_matrix',
+  'u_projection_fallback_matrix',
+  'u_projection_clipping_plane',
+  'u_projection_tile_origin',
+  'u_projection_tile_origin_position',
+  'u_projection_transition',
+  'u_projection_tile_mercator_coords',
   'u_trail',
   'u_projection',
   'u_color',
@@ -125,7 +134,7 @@ export class WindParticleLayer implements CustomLayerInterface {
   private lastTime = 0;
 
   constructor(options: ParticleLayerOptions) {
-    this.id = options.id ?? 'geolith-weather-particles';
+    this.id = options.id ?? 'maplibre-gl-weather-particles';
     this.count = Math.max(1, Math.round(options.count ?? 42_000));
     this.u = options.u;
     this.v = options.v;
@@ -261,6 +270,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     context.useProgram(draw.program);
     this.bindWindTextures(context);
     this.setWindUniforms(context, draw.uniforms);
+    this.setProjectionUniforms(context, draw.uniforms, options);
     context.uniform1f(draw.uniforms['u_trail'] ?? null, this.trail);
     context.uniform1f(draw.uniforms['u_speed'] ?? null, this.speed);
     context.uniform1f(
@@ -390,6 +400,44 @@ export class WindParticleLayer implements CustomLayerInterface {
     const bundle = { program, uniforms };
     this.drawPrograms.set(variant, bundle);
     return bundle;
+  }
+
+  private setProjectionUniforms(
+    gl: WebGL2RenderingContext,
+    uniforms: Uniforms,
+    options: CustomRenderMethodInput,
+  ): void {
+    const projection = options.defaultProjectionData;
+    gl.uniformMatrix4fv(
+      uniforms['u_projection_matrix'] ?? null,
+      false,
+      projection.mainMatrix,
+    );
+    gl.uniformMatrix4fv(
+      uniforms['u_projection_fallback_matrix'] ?? null,
+      false,
+      projection.fallbackMatrix,
+    );
+    gl.uniform4f(
+      uniforms['u_projection_clipping_plane'] ?? null,
+      ...projection.clippingPlane,
+    );
+    gl.uniform4f(
+      uniforms['u_projection_tile_origin'] ?? null,
+      ...projection.tileOrigin,
+    );
+    gl.uniform2f(
+      uniforms['u_projection_tile_origin_position'] ?? null,
+      ...projection.tileOriginPosition,
+    );
+    gl.uniform1f(
+      uniforms['u_projection_transition'] ?? null,
+      projection.projectionTransition,
+    );
+    gl.uniform4f(
+      uniforms['u_projection_tile_mercator_coords'] ?? null,
+      ...projection.tileMercatorCoords,
+    );
   }
 
   private bindWindTextures(gl: WebGL2RenderingContext): void {
