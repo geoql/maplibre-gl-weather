@@ -1,4 +1,6 @@
 export { decodeGrid } from './grid';
+export { WeatherFieldLayer } from './field-layer';
+export type { FieldLayerOptions } from './field-layer';
 export {
   TILE_EXTENT,
   globeProgramSource,
