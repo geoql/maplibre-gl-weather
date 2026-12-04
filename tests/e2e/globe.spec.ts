@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { TEMPERATURE_ORACLE, WIND_ORACLE } from '../fixtures/field-oracle';
 
 interface WeatherDebug {
   ready: boolean;
@@ -9,7 +10,16 @@ interface WeatherDebug {
     setOpacity(opacity: number): void;
     setMix(mix: number): void;
   };
-  particles: { id: string; count: number; animated: boolean };
+  particles: {
+    id: string;
+    count: number;
+    animated: boolean;
+    advect(
+      lon: number,
+      lat: number,
+      seconds: number,
+    ): readonly [number, number];
+  };
   setMix(mix: number): void;
   sample(lon: number, lat: number): [number, number, number, number];
   project(lon: number, lat: number): [number, number];
@@ -45,9 +55,11 @@ const PALETTE: readonly string[] = [
   '#a81f3c',
 ];
 const BAND: readonly [number, number] = [-20, 45];
-// The demo's GFS snapshot is quantised with offset -80 °C and scale 0.5 °C.
+// The demo's GFS snapshot is quantised with offset -80 °C and scale 0.5 °C, on
+// a 0.25° lattice.
 const OFFSET = -80;
 const SCALE = 0.5;
+const GRID_STEP = 0.25;
 
 const channels = (hex: string): number[] => [
   Number.parseInt(hex.slice(1, 3), 16),
@@ -143,57 +155,131 @@ test.beforeEach(async ({ page }) => {
   await settle(page);
 });
 
-test('draws the quantised value of the projected cell', async ({ page }) => {
+test('draws each place its own temperature, not its antipode', async ({
+  page,
+}) => {
   await page.evaluate(() => {
     window.__weather?.toggleParticles(false);
     window.__weather?.field.setOpacity(1);
+    window.__weather?.setMix(0);
   });
+  await settle(page);
 
-  // Four points, each brought to the middle of the disc (a point on the far
-  // side projects onto the near hemisphere and would read the wrong pixel).
-  // The nearest ramp entry must be that cell's byte: a transposed row, a
-  // one-cell offset or a half-texel shift moves the answer off it.
-  const points = [
-    [70.125, 29.875],
-    [-120.125, 44.875],
-    [10.125, -29.875],
-    [140.125, 59.875],
-  ] as const;
-
-  for (const [lon, lat] of points) {
+  for (const point of TEMPERATURE_ORACLE) {
+    // The readout is checked at the place itself. The pixel is checked at the
+    // centre of the same cell, because the shader samples bilinearly and a cell
+    // corner blends four cells (up to 9 °C apart across the Andes).
+    const sampleLon = point.cellLon + GRID_STEP / 2;
+    const sampleLat = point.cellLat - GRID_STEP / 2;
+    // Centre the point and zoom in: at z5 one screen pixel spans 0.18 of a cell,
+    // so the sampled pixel is that cell's value and not a blend of neighbours.
+    // (The globe fades out over z6..z9, so z5 is the last fully opaque zoom.)
     await page.evaluate(
-      ([centreLon, centreLat]) =>
-        window.__weather?.jump([centreLon ?? 0, centreLat ?? 0], 2),
-      [lon, lat],
+      ([lon, lat]) => window.__weather?.jump([lon ?? 0, lat ?? 0], 5),
+      [sampleLon, sampleLat],
     );
     await settle(page);
 
-    const { rgb, value } = await page.evaluate(
-      ([sampleLon, sampleLat]) => ({
-        rgb: window.__weather?.sample(sampleLon ?? 0, sampleLat ?? 0) ?? [
+    const { rgb, hover, pixel } = await page.evaluate(
+      ([lon, lat, centreLon, centreLat]) => ({
+        rgb: window.__weather?.sample(centreLon ?? 0, centreLat ?? 0) ?? [
           0, 0, 0, 0,
         ],
-        value:
-          window.__weather?.field.valueAt(sampleLon ?? 0, sampleLat ?? 0) ??
+        hover: window.__weather?.field.valueAt(lon ?? 0, lat ?? 0) ?? null,
+        pixel:
+          window.__weather?.field.valueAt(centreLon ?? 0, centreLat ?? 0) ??
           null,
       }),
-      [lon, lat],
+      [point.lon, point.lat, sampleLon, sampleLat],
     );
-    expect(value, `${lon},${lat}`).not.toBeNull();
 
-    const byte = Math.round(((value ?? 0) - OFFSET) / SCALE);
+    // The expected value comes from the GRIB2 file through eccodes (see
+    // `tests/fixtures/field-oracle.ts`), never from `valueAt`, which is the
+    // lookup under test. 0.3 °C is the quantisation step's half plus slack; the
+    // oracle is this cell's own value, so anything beyond is a wrong cell.
+    expect(hover, `${point.name} hover`).not.toBeNull();
+    expect(
+      Math.abs((hover ?? 0) - point.celsius),
+      `${point.name} hover reads this cell`,
+    ).toBeLessThanOrEqual(0.3);
+    expect(
+      Math.abs((pixel ?? 0) - point.celsius),
+      `${point.name} cell centre reads this cell`,
+    ).toBeLessThanOrEqual(0.3);
+
+    // The readout and the pixel are one value: the shader samples the same cell.
+    const byte = Math.round((point.celsius - OFFSET) / SCALE);
     const expected = rampColor(byte);
     for (let i = 0; i < 3; i += 1) {
       expect(
         Math.abs((rgb[i] ?? 0) - (expected[i] ?? 0)),
-        `${lon},${lat} channel ${i}`,
+        `${point.name} pixel channel ${i}`,
       ).toBeLessThanOrEqual(8);
     }
-    // ±1 ramp entry: the ramp is sampled with a half-texel offset.
     expect(
       Math.abs(nearestByte(rgb) - byte),
-      `${lon},${lat} ramp entry`,
+      `${point.name} pixel ramp entry`,
     ).toBeLessThanOrEqual(1);
+
+    // The defect this replaces: the field was rotated 180° about the earth's
+    // axis, so every place drew its antipode's temperature. Where the two
+    // differ, the near value must win.
+    if (Math.abs(point.celsius - point.antipodeCelsius) > 2) {
+      expect(
+        Math.abs((hover ?? 0) - point.antipodeCelsius),
+        `${point.name} is not its antipode's value`,
+      ).toBeGreaterThan(2);
+    }
+  }
+});
+
+test('moves particles along the real 10 m wind', async ({ page }) => {
+  await page.evaluate(() => window.__weather?.toggleParticles(true));
+  await settle(page);
+
+  // One minute of travel, converted on the sphere by hand rather than by
+  // asking the layer: 111 320 m per degree, cos(lat) on the longitude axis.
+  // The demo multiplies advection by `speed: 400` (a presentation choice, like
+  // its palette) and the grid is quantised at 0.5 m/s, so the magnitude is
+  // checked to 10 % and the direction exactly.
+  const seconds = 60;
+  const speed = 400;
+  const metresPerDegree = 111_320;
+
+  for (const wind of WIND_ORACLE) {
+    const next = await page.evaluate(
+      ([lon, lat, dt]) =>
+        window.__weather?.particles.advect(lon ?? 0, lat ?? 0, dt ?? 0) ?? [
+          0, 0,
+        ],
+      [wind.lon, wind.lat, seconds],
+    );
+    const deltaLon = (next[0] ?? 0) - wind.lon;
+    const deltaLat = (next[1] ?? 0) - wind.lat;
+    const expectedLon =
+      (wind.u * seconds * speed) /
+      (metresPerDegree * Math.cos((wind.lat * Math.PI) / 180));
+    const expectedLat = (wind.v * seconds * speed) / metresPerDegree;
+
+    // Sign first: the belt's direction is the point of the check.
+    expect(
+      Math.sign(deltaLon),
+      `${wind.name} moves east when u is eastward`,
+    ).toBe(Math.sign(wind.u));
+    expect(
+      Math.sign(deltaLat),
+      `${wind.name} moves north when v is northward`,
+    ).toBe(Math.sign(wind.v));
+    // Then magnitude, to 10 %: a lookup that reads the antipode is out by a
+    // factor, not by a rounding error.
+    expect(
+      Math.abs(deltaLon - expectedLon),
+      `${wind.name} u travel`,
+    ).toBeLessThanOrEqual(Math.abs(expectedLon) * 0.1 + 0.005);
+    expect(
+      Math.abs(deltaLat - expectedLat),
+      `${wind.name} v travel`,
+    ).toBeLessThanOrEqual(Math.abs(expectedLat) * 0.1 + 0.005);
   }
 });
 
@@ -397,6 +483,9 @@ test('rebuilds both layers after a context loss', async ({ page }) => {
     window.__weather?.toggleParticles(true);
     window.__weather?.field.setOpacity(1);
   });
+  // Zoom in on one cell centre: at the default camera a screen pixel spans
+  // ~1.7 cells, so the sampled pixel is a bilinear blend and not one value.
+  await page.evaluate(() => window.__weather?.jump([70.125, 29.875], 5));
   await settle(page);
 
   const before = await page.evaluate(
@@ -456,6 +545,10 @@ test.describe('reduced motion', () => {
       () => window.__weather?.particles.animated ?? true,
     );
     expect(animated).toBe(false);
+
+    // One cell centre at a zoom where one screen pixel is inside a single cell.
+    await page.evaluate(() => window.__weather?.jump([70.125, 29.875], 5));
+    await settle(page);
 
     const sampled = await page.evaluate(
       () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
