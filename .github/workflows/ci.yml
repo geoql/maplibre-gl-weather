@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   check:
-    name: Lint & Typecheck
+    name: Lint, Typecheck & Unit Tests
     runs-on: ubuntu-latest
     if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please') }}
     steps:
@@ -41,6 +41,11 @@ jobs:
 
       - name: Type check
         run: pnpm run typecheck
+
+      # The unit tests are the only proof of the grid decode, the advection
+      # physics and the pole clamp; they gate every push.
+      - name: Unit tests
+        run: pnpm run test
 
   build:
     name: Build Library
@@ -96,3 +101,43 @@ jobs:
 
       - name: Build library and demo
         run: pnpm run build:demo
+
+  e2e:
+    name: Globe Checks (Playwright)
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.0
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # Reads the framebuffer back at projected cells, the blend, the hover
+      # readout, the polar cap, particle motion, context loss and reduced
+      # motion. The frame-rate floor is skipped here: CI has no GPU.
+      - name: Run the globe checks
+        run: pnpm run test:e2e:ci
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

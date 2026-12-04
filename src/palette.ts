@@ -64,8 +64,10 @@ export function parseColor(value: string): Rgba {
  * @param palette - 1..256 hex stops; stop `i` sits at `i / (n - 1)`.
  */
 export function buildRamp(palette: readonly string[]): Uint8Array {
+  if (palette.length < 1 || palette.length > 256) {
+    throw new Error(`palette needs 1..256 stops, got ${palette.length}`);
+  }
   const ramp = new Uint8Array(256 * 4);
-  if (palette.length === 0) return ramp;
 
   const stops = palette.map(parseColor);
   const last = stops.length - 1;

@@ -28,8 +28,8 @@
       <p class="eyebrow">geoql · MapLibre custom layer</p>
       <h1>maplibre-gl-weather</h1>
       <p class="lede">
-        A quantised weather field and 20,000 wind particles, on a globe. Both
-        draw with MapLibre&rsquo;s <code>projectTile</code>.
+        NOAA GFS 0.25&deg; temperature and 20,000 wind particles, on a globe.
+        Both draw with MapLibre&rsquo;s <code>projectTile</code>.
       </p>
       <ul class="facts">
         <li><span>Field</span> u8 grid, two-frame blend</li>
@@ -37,7 +37,9 @@
         <li><span>Poles</span> sentinel caps, no hole</li>
       </ul>
       <p class="demo-note">
-        Sample field: synthetic, generated in the page. Not a live forecast.
+        <span id="source-label">NOAA NCEP GFS 0.25&deg;</span> &middot;
+        <span id="run-label">loading run…</span> &middot;
+        <span>public domain</span>
       </p>
     </header>
 
@@ -77,9 +79,9 @@
     </aside>
 
     <div class="legend" aria-hidden="true">
-      <span>-40 °C</span>
+      <span id="legend-low">-47 °C</span>
       <div class="ramp"></div>
-      <span>+40 °C</span>
+      <span id="legend-high">+40 °C</span>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

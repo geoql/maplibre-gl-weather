@@ -67,6 +67,25 @@ const clamp01 = (value: number): number =>
   Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0;
 
 /**
+ * Two frames must describe the same grid: the shader samples both with one set
+ * of `u_uv_*` uniforms taken from `frames[0]`.
+ */
+function assertFrames(frames: readonly Grid[]): void {
+  if (frames.length > 2) {
+    throw new Error('WeatherFieldLayer blends at most two frames');
+  }
+  const [first, second] = frames;
+  if (!first || !second) return;
+  const same =
+    first.meta.width === second.meta.width &&
+    first.meta.height === second.meta.height &&
+    first.meta.lonMin === second.meta.lonMin &&
+    first.meta.latMax === second.meta.latMax &&
+    first.meta.step === second.meta.step;
+  if (!same) throw new Error('WeatherFieldLayer frames must share one grid');
+}
+
+/**
  * Draws a quantised weather grid on a MapLibre globe (or mercator) map.
  *
  * The layer tiles the world at z2, projects each tile with MapLibre's
@@ -96,9 +115,7 @@ export class WeatherFieldLayer implements CustomLayerInterface {
 
   constructor(options: FieldLayerOptions) {
     this.id = options.id ?? 'maplibre-gl-weather-field';
-    if (options.frames.length > 2) {
-      throw new Error('WeatherFieldLayer blends at most two frames');
-    }
+    assertFrames(options.frames);
     this.frames = options.frames;
     this.mix = clamp01(options.mix ?? 0);
     this.palette = options.palette;
@@ -109,9 +126,7 @@ export class WeatherFieldLayer implements CustomLayerInterface {
 
   /** Replace the frame(s) on screen. `mix` defaults to the current value. */
   setFrames(frames: readonly Grid[], mix?: number): void {
-    if (frames.length > 2) {
-      throw new Error('WeatherFieldLayer blends at most two frames');
-    }
+    assertFrames(frames);
     this.frames = frames;
     if (mix !== undefined) this.mix = clamp01(mix);
     this.map?.triggerRepaint();
@@ -130,25 +145,29 @@ export class WeatherFieldLayer implements CustomLayerInterface {
   }
 
   /**
-   * The value under the pointer, read from the frame the screen mostly shows.
-   * `null` when no frame is set, outside the grid, or on a no-data cell.
+   * The value under the pointer, at the same blended position the shader draws.
+   * Interpolated between the two frames by `mix`; a cell that has data in only
+   * one frame returns that frame's value instead of a half-blend of nothing.
+   * `null` when no frame is set, outside the grid, or no data in either frame.
    */
   valueAt(lon: number, lat: number): number | null {
-    const frame = this.shownFrame();
-    return frame ? frame.valueAt(lon, lat) : null;
+    const first = this.frames[0]?.valueAt(lon, lat) ?? null;
+    const second = this.frames[1]?.valueAt(lon, lat) ?? first;
+    if (first === null) return second;
+    if (second === null) return first;
+    return first + (second - first) * this.mix;
   }
 
-  onAdd(
-    map: MaplibreMap,
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-  ): void {
+  onAdd(map: MaplibreMap, gl: WebGL2RenderingContext): void {
     this.map = map;
-    this.context = gl as WebGL2RenderingContext;
+    this.context = gl;
+    map.on('webglcontextlost', this.onContextLost);
   }
 
   onRemove(): void {
+    this.map?.off('webglcontextlost', this.onContextLost);
     const gl = this.context;
-    if (gl) {
+    if (gl && this.vao) {
       for (const bundle of this.programs.values())
         gl.deleteProgram(bundle.program);
       for (const mesh of this.meshes.values()) {
@@ -159,24 +178,15 @@ export class WeatherFieldLayer implements CustomLayerInterface {
         if (texture) gl.deleteTexture(texture);
       }
       if (this.rampTexture) gl.deleteTexture(this.rampTexture);
-      if (this.vao) gl.deleteVertexArray(this.vao);
+      gl.deleteVertexArray(this.vao);
     }
-    this.programs.clear();
-    this.meshes.clear();
-    this.frameTextures.fill(null);
-    this.uploadedFrames.fill(null);
-    this.rampTexture = null;
-    this.rampKey = '';
-    this.vao = null;
+    this.release();
     this.map = null;
     this.context = null;
   }
 
-  render(
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-    options: CustomRenderMethodInput,
-  ): void {
-    const context = gl as WebGL2RenderingContext;
+  render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    const context = gl;
     this.context = context;
     const frame = this.shownFrame();
     if (!frame) return;
@@ -291,6 +301,24 @@ export class WeatherFieldLayer implements CustomLayerInterface {
     context.bindVertexArray(null);
     context.disable(context.BLEND);
   }
+
+  /** Drop every driver handle. Safe while the context is already lost. */
+  private release(): void {
+    this.programs.clear();
+    this.meshes.clear();
+    this.frameTextures.fill(null);
+    this.uploadedFrames.fill(null);
+    this.rampTexture = null;
+    this.rampKey = '';
+    this.vao = null;
+  }
+
+  private readonly onContextLost = (): void => {
+    // MapLibre removes custom layers when the context is lost and calls
+    // onRemove(); this handler only guarantees no stale handle survives if a
+    // host re-adds the same instance. See README "Context loss".
+    this.release();
+  };
 
   private shownFrame(): Grid | null {
     if (this.frames.length === 0) return null;

@@ -6,7 +6,7 @@ uniform mat4 u_matrix;
 out vec2 v_uv;
 
 void main() {
-  v_uv = a_pos / 8192.0;
+  v_uv = a_pos / WEATHER_EXTENT;
 #ifdef GLOBE
   gl_Position = projectTile(a_pos);
 #else

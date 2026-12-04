@@ -21,11 +21,28 @@ Two MapLibre custom layers and the grid decoder they share:
 
 Both layers draw with MapLibre's `projectTile`, so they follow the globe through the mercator transition and the horizon clip without any matrix of their own.
 
+## Context loss and reduced motion
+
+MapLibre drops custom layers when the WebGL context is lost, so the host puts the
+same instances back once it is restored; their GL objects are rebuilt on the next
+render:
+
+```ts
+map.on('webglcontextrestored', () => {
+  if (!map.getLayer(field.id)) map.addLayer(field);
+  map.triggerRepaint();
+});
+```
+
+Both layers default `animated` to `false` when the user prefers reduced motion, so
+the field still draws and the particles are a static snapshot. Pass
+`animated: true` to override.
+
 ## Requirements
 
 - MapLibre GL JS `>= 6.21.0`, on a map created with `projection: 'globe'` (mercator also works: the layers fall back to the projection matrix MapLibre supplies).
 - A **WebGL2** context. Both layers use `R8` textures, and the particle layer uses transform feedback, neither of which WebGL1 has.
-- Node.js `>= 24.0.0` to build from source.
+- Node.js `>= 24.0.0` to build from source (CI and `.nvmrc` use 26).
 
 ## Installation
 
@@ -118,25 +135,25 @@ One field is one `Uint8Array` of `width × height` cells, row-major from the nor
 | value      | `offset + byte * scale`                                           |
 | byte `255` | no data — `valueAt` returns `null`, the shader discards the pixel |
 
-`decodeGrid(bytes, meta)` validates the byte count, holds the bytes without copying, and returns a `Grid` whose `valueAt(lon, lat)` is the same cell lookup the shader performs.
+`decodeGrid(bytes, meta)` validates the byte count, holds the bytes without copying, and returns a `Grid` whose `valueAt(lon, lat)` is the cell lookup the shader performs (floored to a cell, so the readout and the texture sample the same texel centre).
 
 ## `WeatherFieldLayer`
 
-| Option     | Type               | Default                       | Description                                  |
-| ---------- | ------------------ | ----------------------------- | -------------------------------------------- |
-| `id`       | `string`           | `'maplibre-gl-weather-field'` | Layer id                                     |
-| `frames`   | `Grid[]`           | —                             | One frame, or two to blend between           |
-| `mix`      | `number`           | `0`                           | `0` shows `frames[0]`, `1` shows `frames[1]` |
-| `palette`  | `string[]`         | —                             | 1..256 hex stops, low → high                 |
-| `opacity`  | `number`           | `0.85`                        | Overall opacity                              |
-| `fadeRamp` | `[number, number]` | `[7, 9]`                      | Zoom range over which the field fades out    |
+| Option     | Type               | Default                       | Description                                                     |
+| ---------- | ------------------ | ----------------------------- | --------------------------------------------------------------- |
+| `id`       | `string`           | `'maplibre-gl-weather-field'` | Layer id                                                        |
+| `frames`   | `Grid[]`           | —                             | One frame, or two to blend between                              |
+| `mix`      | `number`           | `0`                           | `0` shows `frames[0]`, `1` shows `frames[1]`                    |
+| `palette`  | `string[]`         | —                             | 1..256 stops (`#rgb`, `#rrggbb`, `rgb()`, `rgba()`), low → high |
+| `opacity`  | `number`           | `0.85`                        | Overall opacity                                                 |
+| `fadeRamp` | `[number, number]` | `[7, 9]`                      | Zoom range over which the field fades out                       |
 
-| Method                    | Description                                                         |
-| ------------------------- | ------------------------------------------------------------------- |
-| `setFrames(frames, mix?)` | Replace the frame(s) on screen                                      |
-| `setMix(mix)`             | Move the blend, `0..1`                                              |
-| `setOpacity(opacity)`     | Set the overall opacity                                             |
-| `valueAt(lon, lat)`       | The value under the pointer, from the frame the screen mostly shows |
+| Method                    | Description                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `setFrames(frames, mix?)` | Replace the frame(s) on screen                                                                                     |
+| `setMix(mix)`             | Move the blend, `0..1`                                                                                             |
+| `setOpacity(opacity)`     | Set the overall opacity                                                                                            |
+| `valueAt(lon, lat)`       | The value under the pointer, interpolated between the frames by `mix` — the same continuous blend the shader draws |
 
 ## `WindParticleLayer`
 
@@ -167,7 +184,21 @@ One field is one `Uint8Array` of `width × height` cells, row-major from the nor
 
 ## Demo
 
-The demo in `example/` runs at [maplibre-gl-weather.geoql.in](https://maplibre-gl-weather.geoql.in). It generates a synthetic global grid in the page, so it needs no forecast feed and no key.
+The demo in `example/` runs at [maplibre-gl-weather.geoql.in](https://maplibre-gl-weather.geoql.in).
+
+It draws a **real** NOAA GFS 0.25° snapshot, committed under `example/public/data/`
+(2026-12-04 12Z, T2M at f003 and f006 plus the 10 m wind, 1.2 MB gzipped, public
+domain). `example/scripts/fetch-gfs.ts` regenerates it from NOAA's public
+`noaa-gfs-bdp-pds` S3 endpoint by HTTP range request off the run's `.idx` files, then
+decodes with `cfgrib` and quantises to the package's u8 grid:
+
+```bash
+node example/scripts/fetch-gfs.ts            # newest complete run
+node example/scripts/fetch-gfs.ts --run 20261204/12
+```
+
+The demo reads the gzipped `.grid` files, decodes them with `decodeGrid`, and
+needs no key and no private feed. The page shows the run it is drawing.
 
 ```bash
 pnpm install
