@@ -113,7 +113,7 @@ map.on('load', () => {
   });
   map.addLayer(field);
 
-  const particles = new WindParticleLayer({ u: windU, v: windV, speed: 400 });
+  const particles = new WindParticleLayer({ u: windU, v: windV });
   map.addLayer(particles);
 
   map.on('mousemove', (event) => {
@@ -158,23 +158,25 @@ One field is one `Uint8Array` of `width × height` cells, row-major from the nor
 
 ## `WindParticleLayer`
 
-| Option  | Type     | Default                           | Description                                          |
-| ------- | -------- | --------------------------------- | ---------------------------------------------------- |
-| `id`    | `string` | `'maplibre-gl-weather-particles'` | Layer id                                             |
-| `u`     | `Grid`   | —                                 | Eastward wind, m/s                                   |
-| `v`     | `Grid`   | —                                 | Northward wind, m/s; `u` and `v` must share one grid |
-| `count` | `number` | `42000`                           | Particles on screen                                  |
-| `speed` | `number` | `1`                               | Multiplier on the wind speed                         |
-| `fade`  | `number` | `0.96`                            | Overall particle opacity                             |
-| `color` | `string` | `'rgba(255, 255, 255, 0.9)'`      | Particle colour                                      |
-| `trail` | `number` | `90`                              | Seconds of motion a streak draws                     |
+| Option  | Type     | Default                           | Description                                            |
+| ------- | -------- | --------------------------------- | ------------------------------------------------------ |
+| `id`    | `string` | `'maplibre-gl-weather-particles'` | Layer id                                               |
+| `u`     | `Grid`   | —                                 | Eastward wind, m/s                                     |
+| `v`     | `Grid`   | —                                 | Northward wind, m/s; `u` and `v` must share one grid   |
+| `count` | `number` | one per 320 px²                   | Particles on screen, between 800 and 24 000            |
+| `speed` | `number` | `1`                               | Screen-speed multiplier; 1 is about 80 px/s for 10 m/s |
+| `fade`  | `number` | `0.9`                             | Overall particle opacity                               |
+| `color` | `string` | `'rgba(255, 255, 255, 0.9)'`      | Particle colour                                        |
+| `trail` | `number` | `0.9`                             | Seconds a stroke stays visible                         |
 
 | Method                      | Description                               |
 | --------------------------- | ----------------------------------------- |
 | `setWind(u, v)`             | Replace the wind grids                    |
 | `advect(lon, lat, seconds)` | Move one point along the wind, in degrees |
 
-`advect` is the same physics the GPU runs: longitude wraps at the antimeridian, latitude clamps at ±89.5°, and a cell with no wind leaves the particle where it is. It is exported so a hover readout, a test or a tooltip can agree with the animation without reading the screen.
+`advect` is the geographic twin of the GPU advection: real wind, real seconds, so longitude wraps at the antimeridian, latitude clamps at ±85°, and a cell with no wind leaves the particle where it is. It is exported so a hover readout, a test or a tooltip can ask the wind a question without reading the screen.
+
+On screen the layer deliberately moves faster than real time: a 10 m/s wind crosses about 80 CSS pixels a second at every zoom, because the step is taken from the map's own scale (`map.project`) rather than from metres. Without that a 10 m/s wind would move a fraction of a pixel a frame at z5 and the field would look frozen. Each particle draws one frame's stroke into an offscreen buffer that fades over `trail` seconds, so the streaks are accumulated history and never a single long line; the buffer is dropped whenever the camera moves.
 
 ## How it works
 
