@@ -1,0 +1,25 @@
+name: Bug report
+description: Something draws wrong or throws
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: A minimal page or repo. Include the layer options and the grid meta.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: package, maplibre-gl, browser and OS.
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Live demo
+    url: https://maplibre-gl-weather.geoql.in
+    about: See the field and particle layers running before filing.

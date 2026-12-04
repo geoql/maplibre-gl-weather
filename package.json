@@ -1,0 +1,85 @@
+{
+  "name": "@geoql/maplibre-gl-weather",
+  "version": "0.1.0",
+  "private": false,
+  "description": "MapLibre GL JS globe layers: smooth weather fields and animated wind particles",
+  "keywords": [
+    "globe",
+    "maplibre",
+    "particles",
+    "weather",
+    "webgl",
+    "wind"
+  ],
+  "homepage": "https://maplibre-gl-weather.geoql.in",
+  "bugs": {
+    "url": "https://github.com/geoql/maplibre-gl-weather/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Vinayak Kulkarni",
+    "email": "inbox.vinayak@gmail.com",
+    "url": "https://vinayakkulkarni.dev"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/geoql/maplibre-gl-weather.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "vp pack",
+    "check": "vp check",
+    "test": "vp test run",
+    "test:e2e": "playwright test",
+    "prepare": "is-ci || husky",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
+    "format": "vp fmt --check",
+    "format:fix": "vp fmt --write",
+    "typecheck": "vp check --no-fmt --no-lint",
+    "publish:npm": "npm publish --access public",
+    "publish:jsr": "pnpm dlx jsr publish",
+    "dev:demo": "pnpm --filter ./example dev",
+    "build:demo": "pnpm run build && pnpm --filter ./example build",
+    "deploy:demo": "pnpm run build:demo && pnpm --filter ./example deploy"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/types": "^21.2.3",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.5",
+    "husky": "^9.1.7",
+    "is-ci": "^4.1.0",
+    "lint-staged": "^17.6.0",
+    "maplibre-gl": "^6.21.0",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "maplibre-gl": ">=6.21.0"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=26.x"
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "pnpm@12.15.0"
+}

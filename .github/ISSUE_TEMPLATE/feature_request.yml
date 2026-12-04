@@ -1,0 +1,16 @@
+name: Feature request
+description: A field, a projection or an option this package should support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to draw and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The shape you want
+      description: An API sketch is welcome, not required.
