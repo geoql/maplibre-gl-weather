@@ -68,13 +68,14 @@ function globalGrid(
  * none at the pole.
  */
 export function temperature(frame: 0 | 1): Grid {
-  const warm = frame === 0 ? 0 : 0.8;
   return globalGrid('tmax', -40, 0.5, '°C', (lon, lat) => {
     const tropics = Math.cos(lat * RAD);
-    const wave = Math.sin(lon * 3 * RAD + warm) * 6 * tropics;
+    const wave = Math.sin(lon * 3 * RAD) * 6 * tropics;
     const band = 4 * Math.sin(lat * 4 * RAD);
-    const front = frame === 1 && lat < 60 ? 6 : 0;
-    return 30 * tropics - 25 + wave + band + front;
+    const base = 30 * tropics - 25 + wave + band;
+    // Frame 1 is six degrees warmer below 60°N and byte-identical above it,
+    // so a blend visibly changes the tropics and provably not the pole.
+    return frame === 1 && lat < 60 ? base + 6 : base;
   });
 }
 

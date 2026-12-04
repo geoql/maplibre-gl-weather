@@ -19,6 +19,8 @@ export interface WeatherDebug {
   particles: WindParticleLayer;
   setMix(mix: number): void;
   sample(lon: number, lat: number): [number, number, number, number];
+  project(lon: number, lat: number): [number, number];
+  pointer: [number, number] | null;
   toggleParticles(on: boolean): void;
   jump(center: [number, number], zoom: number): Promise<void>;
   spin(ms: number): Promise<{ fps: number; p95: number; frames: number }>;
@@ -43,13 +45,15 @@ const field = new WeatherFieldLayer({
   opacity: 0.85,
   fadeRamp: [6, 9],
 });
+const narrow = window.matchMedia('(max-width: 720px)').matches;
 const particles = new WindParticleLayer({
   u: windU,
   v: windV,
-  count: 42_000,
+  count: narrow ? 9_000 : 20_000,
   speed: 400,
-  trail: 90,
-  color: 'rgba(255, 255, 255, 0.85)',
+  trail: narrow ? 44 : 36,
+  // A 1 px streak at 3× DPR needs more alpha to read on a phone.
+  color: narrow ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.5)',
 });
 
 document.documentElement.style.setProperty('--ramp', PALETTE.join(', '));
@@ -92,12 +96,12 @@ const $readout = byId<HTMLOutputElement>('readout');
 const $readoutLabel = byId<HTMLElement>('readout-label');
 
 let scrubbing = false;
-let particlesVisible = true;
 
 const scratch = document.createElement('canvas');
 
 const debug: WeatherDebug = {
   ready: false,
+  pointer: null,
   field,
   particles,
   setMix(mix: number) {
@@ -123,8 +127,11 @@ const debug: WeatherDebug = {
     const data = context.getImageData(x, y, 1, 1).data;
     return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, data[3] ?? 0];
   },
+  project(lon: number, lat: number) {
+    const point = map.project([lon, lat]);
+    return [point.x, point.y];
+  },
   toggleParticles(on: boolean) {
-    particlesVisible = on;
     if (on && !map.getLayer(particles.id)) map.addLayer(particles);
     if (!on && map.getLayer(particles.id)) map.removeLayer(particles.id);
     map.triggerRepaint();
@@ -202,6 +209,7 @@ $particles.addEventListener('change', () => {
 });
 
 map.on('mousemove', (event) => {
+  debug.pointer = [event.lngLat.lng, event.lngLat.lat];
   const value = field.valueAt(event.lngLat.lng, event.lngLat.lat);
   $readoutLabel.textContent = 'Temperature at cursor';
   $readout.value = value === null ? 'no data' : `${value.toFixed(1)} °C`;
@@ -210,7 +218,3 @@ map.on('mousemove', (event) => {
 map.on('mouseout', () => {
   $readout.value = 'move over the globe';
 });
-
-if (window.matchMedia('(max-width: 720px)').matches) {
-  $particles.checked = particlesVisible;
-}

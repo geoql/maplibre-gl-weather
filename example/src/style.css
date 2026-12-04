@@ -221,11 +221,23 @@ input[type='checkbox'] {
     left: 12px;
     right: 12px;
     max-width: none;
-    padding: 12px 14px;
+    padding: 10px 12px;
   }
 
-  .facts {
-    grid-template-columns: 1fr;
+  h1 {
+    font-size: 18px;
+  }
+
+  .lede {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+
+  /* The globe, not the prose, owns a phone screen. */
+  .facts,
+  .demo-note,
+  .hint {
+    display: none;
   }
 
   .panel {
@@ -233,6 +245,8 @@ input[type='checkbox'] {
     right: 12px;
     bottom: 12px;
     width: auto;
+    padding: 12px;
+    gap: 8px;
   }
 
   .legend {
