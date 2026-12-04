@@ -2,11 +2,14 @@ import { expect, test, type Page } from '@playwright/test';
 
 interface WeatherDebug {
   ready: boolean;
+  run: string;
   field: {
+    id: string;
     valueAt(lon: number, lat: number): number | null;
     setOpacity(opacity: number): void;
+    setMix(mix: number): void;
   };
-  particles: { count: number };
+  particles: { id: string; count: number; animated: boolean };
   setMix(mix: number): void;
   sample(lon: number, lat: number): [number, number, number, number];
   project(lon: number, lat: number): [number, number];
@@ -14,50 +17,91 @@ interface WeatherDebug {
   toggleParticles(on: boolean): void;
   jump(center: [number, number], zoom: number): Promise<void>;
   spin(ms: number): Promise<{ fps: number; p95: number; frames: number }>;
+  loseContext(): boolean;
+  restoreContext(): void;
+  renders(): number;
 }
 
 declare global {
   interface Window {
     __weather?: WeatherDebug;
+    __weatherError?: string;
   }
 }
 
-/** The demo's palette, cold → warm; the ramp the shader samples. */
-const PALETTE: readonly (readonly [number, number, number])[] = [
-  [0x2b, 0x1c, 0x66],
-  [0x1f, 0x4f, 0xbf],
-  [0x2a, 0xa7, 0xc9],
-  [0x7f, 0xd1, 0xa3],
-  [0xf2, 0xe3, 0x8b],
-  [0xf0, 0xa0, 0x4b],
-  [0xdd, 0x5a, 0x3c],
-  [0xa8, 0x1f, 0x3c],
+/**
+ * The demo's view constants: eight palette stops spread over a display band.
+ * They are a presentation choice, not library logic — the test copies them so
+ * it can decode a pixel back to a byte independently of the layer's code.
+ */
+const PALETTE: readonly string[] = [
+  '#2b1c66',
+  '#1f4fbf',
+  '#2aa7c9',
+  '#7fd1a3',
+  '#f2e38b',
+  '#f0a04b',
+  '#dd5a3c',
+  '#a81f3c',
+];
+const BAND: readonly [number, number] = [-20, 45];
+// The demo's GFS snapshot is quantised with offset -80 °C and scale 0.5 °C.
+const OFFSET = -80;
+const SCALE = 0.5;
+
+const channels = (hex: string): number[] => [
+  Number.parseInt(hex.slice(1, 3), 16),
+  Number.parseInt(hex.slice(3, 5), 16),
+  Number.parseInt(hex.slice(5, 7), 16),
 ];
 
-// The demo quantises temperature with offset -40 °C and scale 0.5 °C.
-const OFFSET = -40;
-const SCALE = 0.5;
+/** The colour the shader shows for one 0..255 byte, as the demo paints it. */
+function rampColor(byte: number): [number, number, number] {
+  const last = PALETTE.length - 1;
+  const position =
+    Math.min(
+      Math.max(
+        (byte - (BAND[0] - OFFSET) / SCALE) /
+          ((BAND[1] - OFFSET) / SCALE - (BAND[0] - OFFSET) / SCALE),
+        0,
+      ),
+      1,
+    ) * last;
+  const low = Math.min(Math.floor(position), last - 1);
+  const high = low + 1;
+  const f = position - low;
+  const a = channels(PALETTE[low] ?? '#000000');
+  const b = channels(PALETTE[high] ?? '#000000');
+  return [
+    Math.round((a[0] ?? 0) + ((b[0] ?? 0) - (a[0] ?? 0)) * f),
+    Math.round((a[1] ?? 0) + ((b[1] ?? 0) - (a[1] ?? 0)) * f),
+    Math.round((a[2] ?? 0) + ((b[2] ?? 0) - (a[2] ?? 0)) * f),
+  ];
+}
+
+/** The ramp entry whose colour is closest to a measured pixel. */
+function nearestByte(pixel: readonly number[]): number {
+  let best = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let byte = 0; byte < 255; byte += 1) {
+    const colour = rampColor(byte);
+    const distance =
+      ((pixel[0] ?? 0) - colour[0]) ** 2 +
+      ((pixel[1] ?? 0) - colour[1]) ** 2 +
+      ((pixel[2] ?? 0) - colour[2]) ** 2;
+    if (distance < bestDistance) {
+      best = byte;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
 
 /** A 1×1 dark tile, so the checks need no third-party network. */
 const TILE = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
 );
-
-function rampColor(byte: number): [number, number, number] {
-  const last = PALETTE.length - 1;
-  const position = (byte / 255) * last;
-  const low = Math.min(Math.floor(position), last - 1);
-  const high = Math.min(low + 1, last);
-  const mix = position - low;
-  const a = PALETTE[low] ?? [0, 0, 0];
-  const b = PALETTE[high] ?? a;
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * mix),
-    Math.round(a[1] + (b[1] - a[1]) * mix),
-    Math.round(a[2] + (b[2] - a[2]) * mix),
-  ];
-}
 
 const settle = (page: Page): Promise<void> =>
   page.evaluate(
@@ -78,11 +122,14 @@ async function open(page: Page): Promise<void> {
       body: TILE,
     }),
   );
-  await page.goto('/');
+  // `?qa=1` enables preserveDrawingBuffer, which only the read-back needs.
+  await page.goto('/?qa=1');
   await page.waitForFunction(() => window.__weather?.ready === true, null, {
     timeout: 60_000,
   });
   await settle(page);
+  const error = await page.evaluate(() => window.__weatherError ?? null);
+  expect(error, 'the demo must load the GFS snapshot').toBeNull();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -92,63 +139,121 @@ test.beforeEach(async ({ page }) => {
   await settle(page);
 });
 
-test('draws the quantised field colour at a projected cell', async ({
-  page,
-}) => {
+test('draws the quantised value of the projected cell', async ({ page }) => {
   await page.evaluate(() => {
     window.__weather?.toggleParticles(false);
     window.__weather?.field.setOpacity(1);
   });
-  await settle(page);
 
-  const { rgb, value } = await page.evaluate(() => ({
-    rgb: window.__weather?.sample(70, 30) ?? [0, 0, 0, 0],
-    value: window.__weather?.field.valueAt(70, 30) ?? null,
-  }));
+  // Four points, each brought to the middle of the disc (a point on the far
+  // side projects onto the near hemisphere and would read the wrong pixel).
+  // The nearest ramp entry must be that cell's byte: a transposed row, a
+  // one-cell offset or a half-texel shift moves the answer off it.
+  const points = [
+    [70.125, 29.875],
+    [-120.125, 44.875],
+    [10.125, -29.875],
+    [140.125, 59.875],
+  ] as const;
 
-  // The demo's documented formula at (70E, 30N), frame 0, is 1.85 °C; the
-  // 0.5 °C quantisation stores it as 2.0 °C. If valueAt disagreed with the
-  // shader the two would not land on the same ramp entry.
-  expect(value).not.toBeNull();
-  expect(value).toBeGreaterThan(1.5);
-  expect(value).toBeLessThan(2.5);
-
-  const byte = Math.round(((value ?? 0) - OFFSET) / SCALE);
-  const expected = rampColor(byte);
-  for (let i = 0; i < 3; i += 1) {
-    expect(Math.abs((rgb[i] ?? 0) - (expected[i] ?? 0))).toBeLessThanOrEqual(
-      25,
+  for (const [lon, lat] of points) {
+    await page.evaluate(
+      ([centreLon, centreLat]) =>
+        window.__weather?.jump([centreLon ?? 0, centreLat ?? 0], 2),
+      [lon, lat],
     );
+    await settle(page);
+
+    const { rgb, value } = await page.evaluate(
+      ([sampleLon, sampleLat]) => ({
+        rgb: window.__weather?.sample(sampleLon ?? 0, sampleLat ?? 0) ?? [
+          0, 0, 0, 0,
+        ],
+        value:
+          window.__weather?.field.valueAt(sampleLon ?? 0, sampleLat ?? 0) ??
+          null,
+      }),
+      [lon, lat],
+    );
+    expect(value, `${lon},${lat}`).not.toBeNull();
+
+    const byte = Math.round(((value ?? 0) - OFFSET) / SCALE);
+    const expected = rampColor(byte);
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        Math.abs((rgb[i] ?? 0) - (expected[i] ?? 0)),
+        `${lon},${lat} channel ${i}`,
+      ).toBeLessThanOrEqual(8);
+    }
+    // ±1 ramp entry: the ramp is sampled with a half-texel offset.
+    expect(
+      Math.abs(nearestByte(rgb) - byte),
+      `${lon},${lat} ramp entry`,
+    ).toBeLessThanOrEqual(1);
   }
 });
 
-test('blends two frames, and leaves the polar band untouched', async ({
+test('blends two forecast hours and reports the blended value', async ({
   page,
 }) => {
+  // Pick a cell where the two GFS hours differ, then verify the screen and the
+  // readout agree there. A fixed pair would silently pass whenever the hours
+  // happen to quantise to the same byte.
+  const spot = await page.evaluate(() => {
+    const w = window.__weather;
+    if (!w) return null;
+    let best: { lon: number; lat: number; a: number; b: number } | null = null;
+    for (let lat = -60; lat <= 60; lat += 5) {
+      for (let lon = -175; lon <= 175; lon += 5) {
+        w.setMix(0);
+        const a = w.field.valueAt(lon, lat);
+        w.setMix(1);
+        const b = w.field.valueAt(lon, lat);
+        if (a === null || b === null) continue;
+        if (!best || Math.abs(a - b) > Math.abs(best.a - best.b)) {
+          best = { lon, lat, a, b };
+        }
+      }
+    }
+    return best;
+  });
+  expect(spot).not.toBeNull();
+  const { lon, lat } = spot ?? { lon: 0, lat: 0, a: 0, b: 0 };
+  expect(Math.abs((spot?.a ?? 0) - (spot?.b ?? 0))).toBeGreaterThan(0.5);
+
   await page.evaluate(() => {
     window.__weather?.toggleParticles(false);
     window.__weather?.field.setOpacity(1);
-    window.__weather?.setMix(0);
   });
-  await settle(page);
-  const first = await page.evaluate(() => ({
-    tropics: window.__weather?.sample(70, 30) ?? [0, 0, 0, 0],
-    pole: window.__weather?.sample(0, 70) ?? [0, 0, 0, 0],
-  }));
+  await page.evaluate(
+    ([l, t]) => window.__weather?.jump([l ?? 0, t ?? 0], 3),
+    [lon, lat],
+  );
 
-  await page.evaluate(() => window.__weather?.setMix(1));
-  await settle(page);
-  const second = await page.evaluate(() => ({
-    tropics: window.__weather?.sample(70, 30) ?? [0, 0, 0, 0],
-    pole: window.__weather?.sample(0, 70) ?? [0, 0, 0, 0],
-  }));
+  const read = async (
+    mix: number,
+  ): Promise<{ rgb: number[]; value: number }> => {
+    await page.evaluate((m) => window.__weather?.setMix(m), mix);
+    await settle(page);
+    return page.evaluate(
+      ([l, t]) => ({
+        rgb: window.__weather?.sample(l ?? 0, t ?? 0) ?? [0, 0, 0, 0],
+        value: window.__weather?.field.valueAt(l ?? 0, t ?? 0) ?? Number.NaN,
+      }),
+      [lon, lat],
+    );
+  };
 
-  const delta = (a: number[], b: number[]): number =>
-    Math.max(...[0, 1, 2].map((i) => Math.abs((a[i] ?? 0) - (b[i] ?? 0))));
+  const first = await read(0);
+  const second = await read(1);
+  const quarter = await read(0.25);
 
-  // Frame 1 is six degrees warmer below 60°N and identical above it.
-  expect(delta(first.tropics, second.tropics)).toBeGreaterThan(8);
-  expect(delta(first.pole, second.pole)).toBeLessThanOrEqual(4);
+  expect(first.rgb).not.toEqual(second.rgb);
+  // The hover value is the same continuous blend the shader draws.
+  expect(quarter.value).toBeCloseTo(
+    first.value + (second.value - first.value) * 0.25,
+    6,
+  );
 });
 
 test('readout shows the value under the cursor', async ({ page }) => {
@@ -160,9 +265,9 @@ test('readout shows the value under the cursor', async ({ page }) => {
   await page.mouse.move(pointerX, pointerY);
   await expect(page.locator('#readout')).toContainText('°C');
 
-  // The readout must show valueAt for the cell the pointer actually landed
-  // on; at this zoom one pixel is more than one cell, so the test uses the
-  // pointer the map reported rather than a guessed coordinate.
+  // The readout must show valueAt for the cell the pointer landed on; at this
+  // zoom one pixel is more than one cell, so the test uses the pointer the map
+  // reported rather than a guessed coordinate.
   const readout = await page.evaluate(() => {
     const w = window.__weather;
     if (!w?.pointer) return null;
@@ -177,19 +282,18 @@ test('readout shows the value under the cursor', async ({ page }) => {
 });
 
 test('fills the polar cap instead of leaving a hole', async ({ page }) => {
-  await page.evaluate(() => window.__weather?.toggleParticles(false));
+  await page.evaluate(() => {
+    window.__weather?.toggleParticles(false);
+    window.__weather?.field.setOpacity(1);
+  });
   await page.evaluate(async () => {
     await window.__weather?.jump([0, 88], 1.2);
   });
   await page.evaluate(() => window.__weather?.setMix(0));
-  await page.evaluate(() => window.__weather?.field.setOpacity(1));
   await settle(page);
 
   const withField = await page.evaluate(
     () => window.__weather?.sample(0, 89.5) ?? [0, 0, 0, 0],
-  );
-  const value = await page.evaluate(
-    () => window.__weather?.field.valueAt(0, 89.5) ?? null,
   );
 
   await page.evaluate(() => window.__weather?.field.setOpacity(0));
@@ -203,15 +307,27 @@ test('fills the polar cap instead of leaving a hole', async ({ page }) => {
       Math.abs((withField[i] ?? 0) - (withoutField[i] ?? 0)),
     ),
   );
-  // The cap draws the field, not the basemap, and it is not a black hole.
+  // The cap draws the field, not the basemap: no hole, no black.
   expect(delta).toBeGreaterThan(25);
-  expect(value).not.toBeNull();
-  const expected = rampColor(Math.round(((value ?? 0) - OFFSET) / SCALE));
-  for (let i = 0; i < 3; i += 1) {
-    expect(
-      Math.abs((withField[i] ?? 0) - (expected[i] ?? 0)),
-    ).toBeLessThanOrEqual(30);
-  }
+  expect(Math.max(...withField.slice(0, 3))).toBeGreaterThan(40);
+
+  // Above the Web Mercator limit the globe's y clamps to its north edge, so the
+  // cap is painted from the northern band of the grid (rows 18–22 here). It is
+  // not row 0, not the south edge and not the basemap.
+  const edge = await page.evaluate(() => {
+    const w = window.__weather;
+    if (!w) return [];
+    const bytes: number[] = [];
+    for (let lat = 85.25; lat >= 84; lat -= 0.25) {
+      const value = w.field.valueAt(0, lat);
+      if (value !== null) bytes.push(Math.round((value + 80) / 0.5));
+    }
+    return bytes;
+  });
+  expect(edge.length).toBeGreaterThan(3);
+  const cap = nearestByte(withField);
+  expect(cap).toBeGreaterThanOrEqual(Math.min(...edge) - 2);
+  expect(cap).toBeLessThanOrEqual(Math.max(...edge) + 2);
 });
 
 test('animates particles and stops when they are removed', async ({ page }) => {
@@ -272,7 +388,106 @@ test('animates particles and stops when they are removed', async ({ page }) => {
   expect(stillA).toBe(stillB);
 });
 
+test('rebuilds both layers after a context loss', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__weather?.toggleParticles(true);
+    window.__weather?.field.setOpacity(1);
+  });
+  await settle(page);
+
+  const before = await page.evaluate(
+    () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
+  );
+  expect(before[3]).toBeGreaterThan(0);
+
+  const lost = await page.evaluate(
+    () => window.__weather?.loseContext() ?? false,
+  );
+  expect(lost).toBe(true);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__weather?.restoreContext());
+  // The host re-adds the layers once the restored style reports loaded.
+  await page.waitForTimeout(2000);
+  await settle(page);
+
+  const after = await page.evaluate(
+    () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
+  );
+  const value = await page.evaluate(
+    () => window.__weather?.field.valueAt(70.125, 29.875) ?? null,
+  );
+  const byte = Math.round(((value ?? 0) - OFFSET) / SCALE);
+  const expected = rampColor(byte);
+  for (let i = 0; i < 3; i += 1) {
+    expect(
+      Math.abs((after[i] ?? 0) - (expected[i] ?? 0)),
+      `channel ${i} after restore`,
+    ).toBeLessThanOrEqual(10);
+  }
+
+  const layers = await page.evaluate(() => {
+    const w = window.__weather;
+    return w ? [w.field.id, w.particles.id] : [];
+  });
+  expect(layers).toHaveLength(2);
+
+  // And the map is animating again: the particle layer keeps repainting, so
+  // MapLibre keeps presenting frames (a frozen canvas would stop counting).
+  const frameA = await page.evaluate(() => window.__weather?.renders() ?? 0);
+  await page.waitForTimeout(1500);
+  const frameB = await page.evaluate(() => window.__weather?.renders() ?? 0);
+  expect(frameB - frameA).toBeGreaterThan(20);
+});
+
+test.describe('reduced motion', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test('draws a static field and pauses the particles', async ({ page }) => {
+    await page.evaluate(() => window.__weather?.field.setOpacity(1));
+    await settle(page);
+    const animated = await page.evaluate(
+      () => window.__weather?.particles.animated ?? true,
+    );
+    expect(animated).toBe(false);
+
+    const sampled = await page.evaluate(
+      () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
+    );
+    const value = await page.evaluate(
+      () => window.__weather?.field.valueAt(70.125, 29.875) ?? null,
+    );
+    const expected = rampColor(Math.round(((value ?? 0) - OFFSET) / SCALE));
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        Math.abs((sampled[i] ?? 0) - (expected[i] ?? 0)),
+      ).toBeLessThanOrEqual(10);
+    }
+
+    // Let the raster basemap finish its own fade first, then two snapshots
+    // half a second apart must be identical: nothing animates.
+    await page.waitForTimeout(1500);
+    const shot = (): Promise<string> =>
+      page.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        const ctx = document
+          .createElement('canvas')
+          .getContext('2d', { willReadFrequently: true });
+        if (!canvas || !ctx) return '';
+        ctx.canvas.width = 240;
+        ctx.canvas.height = 240;
+        ctx.drawImage(canvas, 0, 0, 240, 240);
+        return ctx.getImageData(0, 0, 240, 240).data.join(',');
+      });
+    const first = await shot();
+    await page.waitForTimeout(500);
+    expect(await shot()).toBe(first);
+  });
+});
+
 test('holds the frame rate while rotating', async ({ page, browserName }) => {
+  // CI runners have no GPU; the frame-rate floor is a local gate.
+  test.skip(Boolean(process.env['CI']), 'no GPU on CI runners');
+
   const result = await page.evaluate(() => window.__weather?.spin(6000));
   expect(result).toBeDefined();
   const fps = result?.fps ?? 0;
