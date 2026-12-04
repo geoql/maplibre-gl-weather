@@ -28,12 +28,13 @@
       <p class="eyebrow">geoql · MapLibre custom layer</p>
       <h1>maplibre-gl-weather</h1>
       <p class="lede">
-        NOAA GFS 0.25&deg; temperature and 20,000 wind particles, on a globe.
-        Both draw with MapLibre&rsquo;s <code>projectTile</code>.
+        NOAA GFS 0.25&deg; temperature and wind streaks that follow the real
+        10&nbsp;m winds, on a globe. Both draw with MapLibre&rsquo;s
+        <code>projectTile</code>.
       </p>
       <ul class="facts">
         <li><span>Field</span> u8 grid, two-frame blend</li>
-        <li><span>Wind</span> transform feedback, lon/lat</li>
+        <li><span>Wind</span> screen-space steps, fading trails</li>
         <li><span>Poles</span> sentinel caps, no hole</li>
       </ul>
       <p class="demo-note">

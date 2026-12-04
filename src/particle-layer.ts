@@ -9,6 +9,9 @@ import { globeProgramSource } from './projection';
 import particleDrawVertex from './shaders/particle-draw.vert.glsl';
 import particleFragment from './shaders/particle.frag.glsl';
 import particleUpdateVertex from './shaders/particle-update.vert.glsl';
+import quadVertex from './shaders/quad.vert.glsl';
+import trailCompositeFragment from './shaders/trail-composite.frag.glsl';
+import trailFadeFragment from './shaders/trail-fade.frag.glsl';
 import type { Grid } from './types';
 
 /** Options for {@link WindParticleLayer}. */
@@ -19,15 +22,22 @@ export interface ParticleLayerOptions {
   readonly u: Grid;
   /** Northward wind in m/s. `u` and `v` must share one grid. */
   readonly v: Grid;
-  /** Particles on screen; defaults to the spike's measured 42 000. */
+  /**
+   * Particles on screen. Defaults to about one particle per 320 CSS px² of the
+   * window, so a phone gets fewer than a desktop and both look equally dense.
+   */
   readonly count?: number;
-  /** Multiplier on the wind speed; defaults to `1`. */
+  /**
+   * Screen-speed multiplier. At `1` a 10 m/s wind crosses about 80 CSS pixels
+   * per second at every zoom: the step is taken from the map's own scale, not
+   * from real-world distance.
+   */
   readonly speed?: number;
-  /** Overall particle opacity, `0..1`; defaults to `0.96`. */
+  /** Overall stroke opacity, `0..1`; defaults to `0.9`. */
   readonly fade?: number;
   /** Particle colour; defaults to `'rgba(255, 255, 255, 0.9)'`. */
   readonly color?: string;
-  /** Seconds of motion a streak draws; defaults to `90`. */
+  /** Seconds a stroke stays visible; defaults to `0.9`. */
   readonly trail?: number;
   /**
    * Animate. Defaults to `false` when the user prefers reduced motion, so a
@@ -37,22 +47,32 @@ export interface ParticleLayerOptions {
 }
 
 type Uniforms = Record<string, WebGLUniformLocation | null>;
+type Projection = CustomRenderMethodInput['defaultProjectionData'];
 
-interface UpdateBundle {
+interface ProgramBundle {
   readonly program: WebGLProgram;
   readonly uniforms: Uniforms;
 }
 
-interface DrawBundle {
-  readonly program: WebGLProgram;
-  readonly uniforms: Uniforms;
+interface Buffers {
+  source: WebGLBuffer;
+  target: WebGLBuffer;
 }
 
-const METERS_PER_DEGREE = 111_320;
-const MAX_LAT = 89.5;
-const DEG = Math.PI / 180;
 const STATE_ATTRIBUTE = 0;
-const CORNER_ATTRIBUTE = 1;
+const PREV_ATTRIBUTE = 1;
+const CORNER_ATTRIBUTE = 2;
+
+/** CSS pixels per second, per m/s of wind, at `speed: 1`. */
+const PIXELS_PER_SECOND_PER_MS = 8;
+/** CSS pixels of window area per particle when `count` is not given. */
+const PIXELS_PER_PARTICLE = 320;
+const MIN_COUNT = 800;
+const MAX_COUNT = 24_000;
+/** Stroke width in CSS pixels. */
+const STROKE_WIDTH = 1.4;
+const METERS_PER_DEGREE = 111_320;
+const MAX_LAT = 85;
 
 const UPDATE_UNIFORMS = [
   'u_wind_u',
@@ -62,13 +82,11 @@ const UPDATE_UNIFORMS = [
   'u_wind_u_range',
   'u_wind_v_range',
   'u_dt',
-  'u_speed',
+  'u_step',
+  'u_viewport',
 ] as const;
 
-const DRAW_UNIFORMS = [
-  ...UPDATE_UNIFORMS,
-  // The draw pass calls projectTile(), so it needs MapLibre's own projection
-  // uniforms; the update pass never projects and does not.
+const PROJECTION_UNIFORMS = [
   'u_projection_matrix',
   'u_projection_fallback_matrix',
   'u_projection_clipping_plane',
@@ -76,17 +94,30 @@ const DRAW_UNIFORMS = [
   'u_projection_tile_origin_position',
   'u_projection_transition',
   'u_projection_tile_mercator_coords',
-  'u_trail',
-  'u_projection',
+] as const;
+
+const DRAW_UNIFORMS = [
+  ...PROJECTION_UNIFORMS,
+  'u_canvas',
+  'u_half_width',
+  'u_dt',
   'u_color',
+  'u_alpha',
+  'u_projection',
 ] as const;
 
 const UPDATE_FRAGMENT = [
-  '#version 300 es',
   'precision mediump float;',
   'out vec4 fragColor;',
   'void main() { fragColor = vec4(0.0); }',
 ].join('\n');
+
+/** A quad as a triangle strip in clip space. */
+const QUAD = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+/** Six corners per stroke: `along` (0 = tail, 1 = head) times `side`. */
+const STROKE_CORNERS = new Float32Array([
+  0, -1, 1, -1, 0, 1, 0, 1, 1, -1, 1, 1,
+]);
 
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(Math.max(value, low), high);
@@ -100,27 +131,14 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-/** A tiny deterministic PRNG so a screenshot of the demo is reproducible. */
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const wrapLon = (lon: number): number =>
-  ((((lon + 180) % 360) + 360) % 360) - 180;
-
 /**
  * Animated wind particles on a MapLibre globe (or mercator) map.
  *
- * Advection runs in lon/lat on the GPU with transform feedback ping-pong, and
- * each particle draws as a short streak along its own wind vector, so no
- * viewport-dependent logic is needed. Add it above the field layer.
+ * Advection runs in lon/lat on the GPU with transform feedback, one frame step
+ * at a time, and each particle draws one short stroke from where it was to where
+ * it is. Those strokes accumulate in an offscreen buffer that fades every frame,
+ * which is what turns them into trails that read as flow instead of confetti.
+ * Add it above the field layer.
  */
 export class WindParticleLayer implements CustomLayerInterface {
   readonly type = 'custom' as const;
@@ -138,25 +156,43 @@ export class WindParticleLayer implements CustomLayerInterface {
 
   private map: MaplibreMap | null = null;
   private context: WebGL2RenderingContext | null = null;
-  private update: UpdateBundle | null = null;
-  private readonly drawPrograms = new Map<string, DrawBundle>();
-  private buffers: { source: WebGLBuffer; target: WebGLBuffer } | null = null;
+  private readonly updatePrograms = new Map<string, ProgramBundle>();
+  private readonly drawPrograms = new Map<string, ProgramBundle>();
+  private fadeBundle: ProgramBundle | null = null;
+  private compositeBundle: ProgramBundle | null = null;
+  private buffers: Buffers | null = null;
   private updateVao: WebGLVertexArrayObject | null = null;
   private drawVao: WebGLVertexArrayObject | null = null;
+  private quadVao: WebGLVertexArrayObject | null = null;
   private cornerBuffer: WebGLBuffer | null = null;
+  private trailTexture: WebGLTexture | null = null;
+  private trailFramebuffer: WebGLFramebuffer | null = null;
+  private trailSize: readonly [number, number] = [0, 0];
+  private clearTrail = true;
   private transformFeedback: WebGLTransformFeedback | null = null;
   private readonly windTextures: (WebGLTexture | null)[] = [null, null];
   private readonly uploaded: (Grid | null)[] = [null, null];
   private lastTime = 0;
+  private lastView = '';
 
   constructor(options: ParticleLayerOptions) {
     this.id = options.id ?? 'maplibre-gl-weather-particles';
-    this.count = Math.max(1, Math.round(options.count ?? 42_000));
+    const area =
+      typeof window === 'undefined'
+        ? 0
+        : window.innerWidth * window.innerHeight;
+    this.count = Math.max(
+      1,
+      Math.round(
+        options.count ??
+          clamp(area / PIXELS_PER_PARTICLE, MIN_COUNT, MAX_COUNT),
+      ),
+    );
     this.u = options.u;
     this.v = options.v;
     this.speed = Number.isFinite(options.speed) ? (options.speed ?? 1) : 1;
-    this.fade = clamp(options.fade ?? 0.96, 0, 1);
-    this.trail = Math.max(0, options.trail ?? 90);
+    this.fade = clamp(options.fade ?? 0.9, 0, 1);
+    this.trail = Math.max(0.05, options.trail ?? 0.9);
     this.color = parseColor(options.color ?? 'rgba(255, 255, 255, 0.9)');
     this.animated = options.animated ?? !prefersReducedMotion();
     this.assertSameGrid(options.u, options.v);
@@ -169,14 +205,18 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.v = v;
     this.uploaded[0] = null;
     this.uploaded[1] = null;
+    this.clearTrail = true;
     this.map?.triggerRepaint();
   }
 
   /**
-   * Move one point along the wind for `seconds`, in degrees.
+   * Move one point along the real wind for `seconds`, in degrees.
    *
-   * Longitude wraps at the antimeridian; latitude clamps at ±89.5 so a
-   * particle never crosses the pole. A point with no wind stays put.
+   * This is the geographic twin of the advection, kept for measurement: on screen
+   * the layer deliberately moves faster than real time so a 10 m/s wind is
+   * visible, so a screen step is not a real-world one. Longitude wraps at the
+   * antimeridian; latitude clamps at ±85 so a particle never crosses the pole.
+   * A point with no wind stays put.
    */
   advect(lon: number, lat: number, seconds: number): readonly [number, number] {
     const startLat = clamp(lat, -MAX_LAT, MAX_LAT);
@@ -184,15 +224,36 @@ export class WindParticleLayer implements CustomLayerInterface {
     const v = this.v?.valueAt(lon, startLat) ?? null;
     if (u === null || v === null) return [lon, startLat];
 
-    const travel = seconds * this.speed;
-    const cosLat = Math.max(Math.cos(startLat * DEG), 0.02);
-    const nextLon = wrapLon(lon + (u * travel) / (METERS_PER_DEGREE * cosLat));
+    const cosLat = Math.max(Math.cos(startLat * (Math.PI / 180)), 0.02);
+    const movedLon = lon + (u * seconds) / (METERS_PER_DEGREE * cosLat);
+    const nextLon = ((((movedLon + 180) % 360) + 360) % 360) - 180;
     const nextLat = clamp(
-      startLat + (v * travel) / METERS_PER_DEGREE,
+      startLat + (v * seconds) / METERS_PER_DEGREE,
       -MAX_LAT,
       MAX_LAT,
     );
     return [nextLon, nextLat];
+  }
+
+  /**
+   * Diagnostics: the current state of up to `limit` particles, four floats each
+   * (`lon`, `lat`, `age`, `seed`).
+   *
+   * This reads the GPU buffer back and stalls the pipeline, so it is for tests
+   * and a debug overlay, never for a render loop.
+   *
+   * @param limit - How many particles to read; defaults to all of them.
+   */
+  readStates(limit = this.count): Float32Array {
+    const gl = this.context;
+    const buffers = this.buffers;
+    const wanted = Math.min(Math.max(Math.round(limit), 0), this.count);
+    const out = new Float32Array(wanted * 4);
+    if (!gl || !buffers || wanted === 0) return out;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.source);
+    gl.getBufferSubData(gl.ARRAY_BUFFER, 0, out, 0, wanted * 4);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    return out;
   }
 
   onAdd(map: MaplibreMap, gl: WebGL2RenderingContext): void {
@@ -205,42 +266,264 @@ export class WindParticleLayer implements CustomLayerInterface {
   onRemove(): void {
     this.map?.off('webglcontextlost', this.onContextLost);
     const gl = this.context;
-    if (gl && this.update) {
-      if (this.update) gl.deleteProgram(this.update.program);
-      for (const bundle of this.drawPrograms.values()) {
-        gl.deleteProgram(bundle.program);
-      }
-      if (this.buffers) {
-        gl.deleteBuffer(this.buffers.source);
-        gl.deleteBuffer(this.buffers.target);
-      }
-      if (this.cornerBuffer) gl.deleteBuffer(this.cornerBuffer);
-      if (this.updateVao) gl.deleteVertexArray(this.updateVao);
-      if (this.drawVao) gl.deleteVertexArray(this.drawVao);
-      if (this.transformFeedback) {
-        gl.deleteTransformFeedback(this.transformFeedback);
-      }
-      for (const texture of this.windTextures) {
-        if (texture) gl.deleteTexture(texture);
-      }
-    }
+    if (gl) this.dispose(gl);
     this.release();
     this.map = null;
     this.context = null;
     this.lastTime = 0;
   }
 
-  /** Drop every driver handle. Safe while the context is already lost. */
-  private release(): void {
-    this.update = null;
-    this.drawPrograms.clear();
-    this.buffers = null;
-    this.cornerBuffer = null;
-    this.updateVao = null;
-    this.drawVao = null;
-    this.transformFeedback = null;
-    this.windTextures.fill(null);
-    this.uploaded.fill(null);
+  render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    this.context = gl;
+    if (!this.u || !this.v) return;
+    this.ensure(gl);
+    const buffers = this.buffers;
+    if (!buffers || !this.updateVao || !this.drawVao || !this.quadVao) return;
+
+    const variant = options.shaderData.variantName;
+    const prelude = `${options.shaderData.vertexShaderPrelude}\n${options.shaderData.define}`;
+    const update = this.program(
+      this.updatePrograms,
+      gl,
+      variant,
+      prelude,
+      particleUpdateVertex,
+      UPDATE_FRAGMENT,
+      ['a_state'],
+      ['v_state'],
+      [...UPDATE_UNIFORMS, ...PROJECTION_UNIFORMS],
+    );
+    const draw = this.program(
+      this.drawPrograms,
+      gl,
+      variant,
+      prelude,
+      particleDrawVertex,
+      particleFragment,
+      ['a_state', 'a_prev', 'a_corner'],
+      undefined,
+      DRAW_UNIFORMS,
+    );
+
+    this.uploadWind(gl);
+    this.ensureTrail(gl);
+    const projection = options.defaultProjectionData;
+    const dt = this.animated ? this.advanceTime() : 0;
+
+    if (this.animated) {
+      this.stepParticles(gl, update, buffers, dt, projection);
+      const previous = buffers.source;
+      buffers.source = buffers.target;
+      buffers.target = previous;
+    } else {
+      // Paused: advance nothing, but treat a long pause as "now" so a later
+      // resume does not jump the particles forward by the paused duration.
+      this.lastTime = 0;
+    }
+
+    this.paintTrails(gl, draw, buffers, dt, projection, options);
+    if (this.animated) this.map?.triggerRepaint();
+  }
+
+  /**
+   * One transform-feedback step: read each particle, move it along the wind by
+   * one screen-space step, and write its new state.
+   */
+  private stepParticles(
+    gl: WebGL2RenderingContext,
+    update: ProgramBundle,
+    buffers: Buffers,
+    dt: number,
+    projection: Projection,
+  ): void {
+    gl.useProgram(update.program);
+    this.bindWindTextures(gl);
+    this.setWindUniforms(gl, update.uniforms);
+    this.setProjectionUniforms(gl, update.uniforms, projection);
+    gl.uniform1f(update.uniforms['u_dt'] ?? null, dt);
+    gl.uniform1f(update.uniforms['u_step'] ?? null, this.stepDegrees(dt));
+    gl.uniform4f(update.uniforms['u_viewport'] ?? null, ...this.viewport());
+
+    gl.bindVertexArray(this.updateVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.source);
+    gl.enableVertexAttribArray(STATE_ATTRIBUTE);
+    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(STATE_ATTRIBUTE, 0);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, this.transformFeedback);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffers.target);
+    gl.enable(gl.RASTERIZER_DISCARD);
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, this.count);
+    gl.endTransformFeedback();
+    gl.disable(gl.RASTERIZER_DISCARD);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+    gl.bindVertexArray(null);
+  }
+
+  /** Draw this frame's strokes into the fading trail buffer, then composite it. */
+  private paintTrails(
+    gl: WebGL2RenderingContext,
+    draw: ProgramBundle,
+    buffers: Buffers,
+    dt: number,
+    projection: Projection,
+    options: CustomRenderMethodInput,
+  ): void {
+    const fade = this.fadeBundle;
+    const composite = this.compositeBundle;
+    if (!fade || !composite || !this.trailFramebuffer) return;
+
+    const savedFramebuffer = gl.getParameter(
+      gl.FRAMEBUFFER_BINDING,
+    ) as WebGLFramebuffer | null;
+    const savedViewport = Array.from(
+      gl.getParameter(gl.VIEWPORT) as Int32Array,
+    );
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.trailFramebuffer);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.enable(gl.BLEND);
+    gl.bindVertexArray(this.quadVao);
+
+    if (this.clearTrail || this.hasMoved()) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.clearTrail = false;
+    } else {
+      // Fade what is already there: dst *= (1 - fade), alpha included.
+      gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(fade.program);
+      gl.uniform1f(
+        fade.uniforms['u_fade'] ?? null,
+        clamp(dt / this.trail, 0, 1),
+      );
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(draw.program);
+    gl.uniform2f(draw.uniforms['u_canvas'] ?? null, width, height);
+    gl.uniform1f(
+      draw.uniforms['u_half_width'] ?? null,
+      (STROKE_WIDTH * (width / Math.max(1, this.canvasWidth()))) / 2,
+    );
+    gl.uniform1f(draw.uniforms['u_dt'] ?? null, dt);
+    gl.uniform1f(
+      draw.uniforms['u_projection'] ?? null,
+      options.shaderData.variantName === 'globe' ? 1 : 0,
+    );
+    gl.uniform4f(
+      draw.uniforms['u_color'] ?? null,
+      this.color[0] / 255,
+      this.color[1] / 255,
+      this.color[2] / 255,
+      1,
+    );
+    gl.uniform1f(
+      draw.uniforms['u_alpha'] ?? null,
+      (this.color[3] / 255) * this.fade,
+    );
+    this.setProjectionUniforms(gl, draw.uniforms, projection);
+
+    gl.bindVertexArray(this.drawVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.source);
+    gl.enableVertexAttribArray(STATE_ATTRIBUTE);
+    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(STATE_ATTRIBUTE, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.target);
+    gl.enableVertexAttribArray(PREV_ATTRIBUTE);
+    gl.vertexAttribPointer(PREV_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(PREV_ATTRIBUTE, 1);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.count);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, savedFramebuffer);
+    gl.viewport(
+      savedViewport[0] ?? 0,
+      savedViewport[1] ?? 0,
+      savedViewport[2] ?? width,
+      savedViewport[3] ?? height,
+    );
+
+    gl.useProgram(composite.program);
+    gl.uniform1i(composite.uniforms['u_trail'] ?? null, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.trailTexture);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** Degrees of longitude a 1 m/s wind crosses this frame, from the map scale. */
+  private stepDegrees(dt: number): number {
+    const map = this.map;
+    if (!map || dt <= 0) return 0;
+    const centre = map.getCenter();
+    const a = map.project([centre.lng, centre.lat]);
+    const b = map.project([centre.lng + 1, centre.lat]);
+    const pxPerDegree = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!(pxPerDegree > 0)) return 0;
+    return (dt * PIXELS_PER_SECOND_PER_MS * this.speed) / pxPerDegree;
+  }
+
+  /** The lon/lat box a particle may be born in. */
+  private viewport(): [number, number, number, number] {
+    const map = this.map;
+    if (!map) return [-180, -MAX_LAT, 180, MAX_LAT];
+    const bounds = map.getBounds();
+    const west = Math.max(-180, bounds.getWest());
+    const east = Math.min(180, bounds.getEast());
+    const south = Math.max(-MAX_LAT, bounds.getSouth());
+    const north = Math.min(MAX_LAT, bounds.getNorth());
+    // A globe at low zoom reports the whole world, and a wrapped box reports
+    // west > east; both are widened rather than seeded backwards. The shader
+    // rejects the far side of the globe, so a wide box costs nothing.
+    if (!(east > west) || east - west > 359)
+      return [-180, -MAX_LAT, 180, MAX_LAT];
+    if (!(north > south)) return [west, -MAX_LAT, east, MAX_LAT];
+    return [west, south, east, north];
+  }
+
+  /** `true` when the camera moved since the last frame, so the trails are stale. */
+  private hasMoved(): boolean {
+    const map = this.map;
+    if (!map) return false;
+    const centre = map.getCenter();
+    const key = `${centre.lng}|${centre.lat}|${map.getZoom()}|${map.getBearing()}|${map.getPitch()}`;
+    if (key === this.lastView) return false;
+    this.lastView = key;
+    return true;
+  }
+
+  private canvasWidth(): number {
+    return this.map?.getCanvas().clientWidth ?? 1;
+  }
+
+  private advanceTime(): number {
+    const now =
+      typeof performance === 'undefined' ? Date.now() : performance.now();
+    const dt = this.lastTime === 0 ? 1 / 60 : (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    return clamp(dt, 0, 0.05);
+  }
+
+  private assertSameGrid(u: Grid, v: Grid): void {
+    const same =
+      u.meta.width === v.meta.width &&
+      u.meta.height === v.meta.height &&
+      u.meta.lonMin === v.meta.lonMin &&
+      u.meta.latMax === v.meta.latMax &&
+      u.meta.step === v.meta.step;
+    if (!same) throw new Error('u and v must share one grid');
   }
 
   private readonly onContextLost = (): void => {
@@ -250,106 +533,92 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.release();
   };
 
-  render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
-    const context = gl;
-    this.context = context;
-    if (!this.u || !this.v) return;
-    this.ensure(context);
-    const update = this.update;
-    const buffers = this.buffers;
-    if (!update || !buffers || !this.updateVao || !this.drawVao) return;
+  private release(): void {
+    this.updatePrograms.clear();
+    this.drawPrograms.clear();
+    this.fadeBundle = null;
+    this.compositeBundle = null;
+    this.buffers = null;
+    this.updateVao = null;
+    this.drawVao = null;
+    this.quadVao = null;
+    this.cornerBuffer = null;
+    this.trailTexture = null;
+    this.trailFramebuffer = null;
+    this.trailSize = [0, 0];
+    this.transformFeedback = null;
+    this.windTextures.fill(null);
+    this.uploaded.fill(null);
+  }
 
-    const draw = this.drawProgram(context, options);
-    this.uploadWind(context);
-
-    if (this.animated) {
-      const dt = this.advanceTime();
-      this.bindWindTextures(context);
-      context.useProgram(update.program);
-      this.setWindUniforms(context, update.uniforms);
-      context.uniform1f(update.uniforms['u_dt'] ?? null, dt);
-      context.uniform1f(update.uniforms['u_speed'] ?? null, this.speed);
-
-      context.bindVertexArray(this.updateVao);
-      context.bindTransformFeedback(
-        context.TRANSFORM_FEEDBACK,
-        this.transformFeedback,
-      );
-      context.bindBufferBase(
-        context.TRANSFORM_FEEDBACK_BUFFER,
-        0,
-        buffers.target,
-      );
-      context.enable(context.RASTERIZER_DISCARD);
-      context.beginTransformFeedback(context.POINTS);
-      context.drawArrays(context.POINTS, 0, this.count);
-      context.endTransformFeedback();
-      context.disable(context.RASTERIZER_DISCARD);
-      context.bindBufferBase(context.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-      context.bindTransformFeedback(context.TRANSFORM_FEEDBACK, null);
-
-      const previous = buffers.source;
-      buffers.source = buffers.target;
-      buffers.target = previous;
-      this.bindStateBuffer(context, buffers.source);
-    } else {
-      // Paused: advance nothing, but treat a long pause as "now" so a later
-      // resume does not jump the particles forward by the paused duration.
-      this.lastTime = 0;
+  private dispose(gl: WebGL2RenderingContext): void {
+    for (const bundle of this.updatePrograms.values()) {
+      gl.deleteProgram(bundle.program);
     }
+    for (const bundle of this.drawPrograms.values()) {
+      gl.deleteProgram(bundle.program);
+    }
+    if (this.fadeBundle) gl.deleteProgram(this.fadeBundle.program);
+    if (this.compositeBundle) gl.deleteProgram(this.compositeBundle.program);
+    if (this.buffers) {
+      gl.deleteBuffer(this.buffers.source);
+      gl.deleteBuffer(this.buffers.target);
+    }
+    if (this.cornerBuffer) gl.deleteBuffer(this.cornerBuffer);
+    if (this.updateVao) gl.deleteVertexArray(this.updateVao);
+    if (this.drawVao) gl.deleteVertexArray(this.drawVao);
+    if (this.quadVao) gl.deleteVertexArray(this.quadVao);
+    if (this.trailTexture) gl.deleteTexture(this.trailTexture);
+    if (this.trailFramebuffer) gl.deleteFramebuffer(this.trailFramebuffer);
+    if (this.transformFeedback)
+      gl.deleteTransformFeedback(this.transformFeedback);
+    for (const texture of this.windTextures) {
+      if (texture) gl.deleteTexture(texture);
+    }
+  }
 
-    context.bindVertexArray(this.drawVao);
-    context.useProgram(draw.program);
-    this.bindWindTextures(context);
-    this.setWindUniforms(context, draw.uniforms);
-    this.setProjectionUniforms(context, draw.uniforms, options);
-    context.uniform1f(draw.uniforms['u_trail'] ?? null, this.trail);
-    context.uniform1f(draw.uniforms['u_speed'] ?? null, this.speed);
-    context.uniform1f(
-      draw.uniforms['u_projection'] ?? null,
-      options.shaderData.variantName === 'globe' ? 1 : 0,
+  private program(
+    cache: Map<string, ProgramBundle>,
+    gl: WebGL2RenderingContext,
+    variant: string,
+    prelude: string,
+    vertex: string,
+    fragment: string,
+    attributes: readonly string[],
+    varyings: readonly string[] | undefined,
+    names: readonly string[],
+  ): ProgramBundle {
+    const cached = cache.get(variant);
+    if (cached) return cached;
+
+    const source = globeProgramSource(variant, prelude, { vertex, fragment });
+    const program = link(
+      gl,
+      source.vertex,
+      source.fragment,
+      varyings ? [...varyings] : undefined,
+      [...attributes],
     );
-    context.uniform4f(
-      draw.uniforms['u_color'] ?? null,
-      this.color[0] / 255,
-      this.color[1] / 255,
-      this.color[2] / 255,
-      (this.color[3] / 255) * this.fade,
-    );
-
-    context.disable(context.DEPTH_TEST);
-    context.disable(context.CULL_FACE);
-    context.enable(context.BLEND);
-    context.blendFunc(context.SRC_ALPHA, context.ONE_MINUS_SRC_ALPHA);
-    context.drawArraysInstanced(context.LINES, 0, 2, this.count);
-    context.disable(context.BLEND);
-    context.bindVertexArray(null);
-
-    if (this.animated) this.map?.triggerRepaint();
+    const uniforms: Uniforms = {};
+    for (const name of names) {
+      uniforms[name] = gl.getUniformLocation(program, name);
+    }
+    const bundle = { program, uniforms };
+    cache.set(variant, bundle);
+    return bundle;
   }
 
   private ensure(gl: WebGL2RenderingContext): void {
-    if (this.update) return;
-
-    const updateProgram = link(
-      gl,
-      `#version 300 es\n${particleUpdateVertex}`,
-      UPDATE_FRAGMENT,
-      ['v_state'],
-      ['a_state'],
-    );
-    const uniforms: Uniforms = {};
-    for (const name of UPDATE_UNIFORMS) {
-      uniforms[name] = gl.getUniformLocation(updateProgram, name);
-    }
-    this.update = { program: updateProgram, uniforms };
+    if (this.buffers) return;
 
     const random = mulberry32(0x9e3779b9);
     const states = new Float32Array(this.count * 4);
     for (let i = 0; i < this.count; i += 1) {
       states[i * 4] = random() * 360 - 180;
       states[i * 4 + 1] = random() * 160 - 80;
-      states[i * 4 + 2] = 0.6 + random() * 210;
+      // Already past its life, so the first update respawns it inside the view
+      // rather than wherever this placeholder landed.
+      states[i * 4 + 2] = 1e6;
       states[i * 4 + 3] = random() * 0.999;
     }
 
@@ -364,82 +633,159 @@ export class WindParticleLayer implements CustomLayerInterface {
     gl.bindBuffer(gl.ARRAY_BUFFER, target);
     gl.bufferData(gl.ARRAY_BUFFER, states, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, corner);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1]), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, STROKE_CORNERS, gl.STATIC_DRAW);
     this.buffers = { source, target };
     this.cornerBuffer = corner;
+
+    const quadBuffer = gl.createBuffer();
+    if (!quadBuffer) throw new Error('could not create a quad buffer');
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, QUAD, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
 
     // Feedback and draw each get their own VAO: a buffer being written by
     // transform feedback must not be referenced by any bound attribute.
     const updateVao = gl.createVertexArray();
     const drawVao = gl.createVertexArray();
-    if (!updateVao || !drawVao) throw new Error('could not create VAOs');
+    const quadVao = gl.createVertexArray();
+    if (!updateVao || !drawVao || !quadVao) {
+      throw new Error('could not create VAOs');
+    }
     this.updateVao = updateVao;
     this.drawVao = drawVao;
-
-    gl.bindVertexArray(updateVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, source);
-    gl.enableVertexAttribArray(STATE_ATTRIBUTE);
-    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
+    this.quadVao = quadVao;
 
     gl.bindVertexArray(drawVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, source);
-    gl.enableVertexAttribArray(STATE_ATTRIBUTE);
-    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(STATE_ATTRIBUTE, 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, corner);
     gl.enableVertexAttribArray(CORNER_ATTRIBUTE);
-    gl.vertexAttribPointer(CORNER_ATTRIBUTE, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(CORNER_ATTRIBUTE, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(CORNER_ATTRIBUTE, 0);
+
+    gl.bindVertexArray(quadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
 
     this.transformFeedback = gl.createTransformFeedback();
-  }
 
-  private bindStateBuffer(
-    gl: WebGL2RenderingContext,
-    buffer: WebGLBuffer,
-  ): void {
-    if (!this.updateVao || !this.drawVao) return;
-    gl.bindVertexArray(this.updateVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(this.drawVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.vertexAttribPointer(STATE_ATTRIBUTE, 4, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
-  }
-
-  private drawProgram(
-    gl: WebGL2RenderingContext,
-    options: CustomRenderMethodInput,
-  ): DrawBundle {
-    const variant = options.shaderData.variantName;
-    const cached = this.drawPrograms.get(variant);
-    if (cached) return cached;
-
-    const prelude = `${options.shaderData.vertexShaderPrelude}\n${options.shaderData.define}`;
-    const source = globeProgramSource(variant, prelude, {
-      vertex: particleDrawVertex,
-      fragment: particleFragment,
-    });
-    const program = link(gl, source.vertex, source.fragment, undefined, [
-      'a_state',
-      'a_corner',
+    this.fadeBundle = this.simpleProgram(gl, quadVertex, trailFadeFragment, [
+      'u_fade',
     ]);
+    this.compositeBundle = this.simpleProgram(
+      gl,
+      quadVertex,
+      trailCompositeFragment,
+      ['u_trail'],
+    );
+  }
+
+  /** A screen-space program: no MapLibre prelude, no projection. */
+  private simpleProgram(
+    gl: WebGL2RenderingContext,
+    vertex: string,
+    fragment: string,
+    names: readonly string[],
+  ): ProgramBundle {
+    const program = link(
+      gl,
+      `#version 300 es\n${vertex}`,
+      `#version 300 es\n${fragment}`,
+      undefined,
+      ['a_corner'],
+    );
     const uniforms: Uniforms = {};
-    for (const name of DRAW_UNIFORMS) {
+    for (const name of names) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
-    const bundle = { program, uniforms };
-    this.drawPrograms.set(variant, bundle);
-    return bundle;
+    return { program, uniforms };
+  }
+
+  private ensureTrail(gl: WebGL2RenderingContext): void {
+    const width = gl.drawingBufferWidth;
+    const height = gl.drawingBufferHeight;
+    if (width === 0 || height === 0) return;
+    if (
+      this.trailTexture &&
+      this.trailSize[0] === width &&
+      this.trailSize[1] === height
+    ) {
+      return;
+    }
+
+    if (this.trailTexture) gl.deleteTexture(this.trailTexture);
+    if (this.trailFramebuffer) gl.deleteFramebuffer(this.trailFramebuffer);
+
+    const texture = gl.createTexture();
+    const framebuffer = gl.createFramebuffer();
+    if (!texture || !framebuffer) throw new Error('could not create the trail');
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      width,
+      height,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      null,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      texture,
+      0,
+    );
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    this.trailTexture = texture;
+    this.trailFramebuffer = framebuffer;
+    this.trailSize = [width, height];
+    this.clearTrail = true;
+  }
+
+  private bindWindTextures(gl: WebGL2RenderingContext): void {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.windTextures[0] ?? null);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.windTextures[1] ?? null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  private setWindUniforms(
+    gl: WebGL2RenderingContext,
+    uniforms: Uniforms,
+  ): void {
+    const u = this.u?.meta;
+    const v = this.v?.meta;
+    if (!u || !v) return;
+    gl.uniform1i(uniforms['u_wind_u'] ?? null, 0);
+    gl.uniform1i(uniforms['u_wind_v'] ?? null, 1);
+    gl.uniform2f(uniforms['u_wind_origin'] ?? null, u.lonMin, u.latMax);
+    gl.uniform2f(
+      uniforms['u_wind_scale'] ?? null,
+      1 / (u.width * u.step),
+      1 / (u.height * u.step),
+    );
+    gl.uniform2f(uniforms['u_wind_u_range'] ?? null, u.offset, u.scale);
+    gl.uniform2f(uniforms['u_wind_v_range'] ?? null, v.offset, v.scale);
   }
 
   private setProjectionUniforms(
     gl: WebGL2RenderingContext,
     uniforms: Uniforms,
-    options: CustomRenderMethodInput,
+    projection: Projection,
   ): void {
-    const projection = options.defaultProjectionData;
     gl.uniformMatrix4fv(
       uniforms['u_projection_matrix'] ?? null,
       false,
@@ -472,32 +818,6 @@ export class WindParticleLayer implements CustomLayerInterface {
     );
   }
 
-  private bindWindTextures(gl: WebGL2RenderingContext): void {
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.windTextures[0] ?? null);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.windTextures[1] ?? null);
-  }
-
-  private setWindUniforms(
-    gl: WebGL2RenderingContext,
-    uniforms: Uniforms,
-  ): void {
-    const u = this.u?.meta;
-    const v = this.v?.meta;
-    if (!u || !v) return;
-    gl.uniform1i(uniforms['u_wind_u'] ?? null, 0);
-    gl.uniform1i(uniforms['u_wind_v'] ?? null, 1);
-    gl.uniform2f(uniforms['u_wind_origin'] ?? null, u.lonMin, u.latMax);
-    gl.uniform2f(
-      uniforms['u_wind_scale'] ?? null,
-      1 / (u.width * u.step),
-      1 / (u.height * u.step),
-    );
-    gl.uniform2f(uniforms['u_wind_u_range'] ?? null, u.offset, u.scale);
-    gl.uniform2f(uniforms['u_wind_v_range'] ?? null, v.offset, v.scale);
-  }
-
   private uploadWind(gl: WebGL2RenderingContext): void {
     const grids = [this.u, this.v];
     for (let i = 0; i < 2; i += 1) {
@@ -528,23 +848,18 @@ export class WindParticleLayer implements CustomLayerInterface {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       this.uploaded[i] = grid;
     }
+    gl.activeTexture(gl.TEXTURE0);
   }
+}
 
-  private advanceTime(): number {
-    const now =
-      typeof performance === 'undefined' ? Date.now() : performance.now();
-    const dt = this.lastTime === 0 ? 1 / 60 : (now - this.lastTime) / 1000;
-    this.lastTime = now;
-    return clamp(dt, 0, 0.05);
-  }
-
-  private assertSameGrid(u: Grid, v: Grid): void {
-    const same =
-      u.meta.width === v.meta.width &&
-      u.meta.height === v.meta.height &&
-      u.meta.lonMin === v.meta.lonMin &&
-      u.meta.latMax === v.meta.latMax &&
-      u.meta.step === v.meta.step;
-    if (!same) throw new Error('u and v must share one grid');
-  }
+/** A tiny deterministic PRNG so a screenshot of the demo is reproducible. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }

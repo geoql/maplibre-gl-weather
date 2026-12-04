@@ -103,6 +103,7 @@ interface Manifest {
 export interface WeatherDebug {
   ready: boolean;
   run: string;
+  map: maplibregl.Map;
   field: WeatherFieldLayer;
   particles: WindParticleLayer;
   pointer: [number, number] | null;
@@ -206,6 +207,7 @@ let particles: WindParticleLayer | null = null;
 const debug: WeatherDebug = {
   ready: false,
   run: '',
+  map,
   get field(): WeatherFieldLayer {
     if (!field) throw new Error('the field layer is not ready');
     return field;
@@ -375,10 +377,7 @@ async function setup(): Promise<void> {
   const streaks = new WindParticleLayer({
     u: windU,
     v: windV,
-    count: narrow ? 9_000 : 20_000,
-    speed: 400,
-    trail: narrow ? 44 : 36,
-    color: narrow ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.5)',
+    color: narrow ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.75)',
     animated: !reducedMotion,
   });
 

@@ -57,26 +57,42 @@ describe('WindParticleLayer advection', () => {
     expect(empty.advect(70, 30, 60)).toEqual([70, 30]);
   });
 
-  // A 200 m/s wind for 600 s is 1.08°: enough to cross the cap from 89.0.
+  // A 200 m/s wind for 600 s is 1.08°: enough to cross the cap from 84.0. The
+  // cap is ±85, the last parallel the 10 m wind grid covers, and it is the same
+  // bound the update shader clamps to.
   const north = new WindParticleLayer({ u: wind(0), v: wind(200) });
   const south = new WindParticleLayer({ u: wind(0), v: wind(-200) });
 
-  it('clamps a 200 m/s north wind at exactly 89.5', () => {
-    expect(north.advect(0, 89, 600)[1]).toBe(89.5);
+  it('clamps a 200 m/s north wind at the grid`s last parallel, 85', () => {
+    expect(north.advect(0, 84, 600)[1]).toBe(85);
   });
-  it('clamps a 200 m/s south wind at exactly -89.5', () => {
-    expect(south.advect(0, -89, 600)[1]).toBe(-89.5);
+  it('clamps a 200 m/s south wind at the grid`s last parallel, -85', () => {
+    expect(south.advect(0, -84, 600)[1]).toBe(-85);
   });
   it('does not clamp a weak wind short of the cap', () => {
-    // 10 m/s for 60 s is 0.005390° of latitude, well inside the 89.5 cap.
+    // 10 m/s for 60 s is 0.005390° of latitude, well inside the 85 cap.
     const weak = new WindParticleLayer({ u: wind(0), v: wind(10) });
-    const [, lat] = weak.advect(0, 88, 60);
-    expect(lat).toBeCloseTo(88.00539, 5);
-    expect(lat).toBeLessThan(89.5);
+    const [, lat] = weak.advect(0, 83, 60);
+    expect(lat).toBeCloseTo(83.00539, 5);
+    expect(lat).toBeLessThan(85);
   });
 
-  it('defaults to the spike`s 42k particles', () => {
-    expect(layer.count).toBe(42_000);
+  it('derives the particle count from the window, one per 320 px²', () => {
+    // The count is what keeps density equal on a phone and a desktop, so stub
+    // the window rather than reading the code's own constants.
+    const globals = globalThis as unknown as { window?: unknown };
+    const had = 'window' in globals;
+    const previous = globals.window;
+    globals.window = { innerWidth: 1440, innerHeight: 900 };
+    try {
+      const sized = new WindParticleLayer({ u: grid(100), v: grid(0) });
+      expect(sized.count).toBe(Math.round((1440 * 900) / 320));
+    } finally {
+      if (had) globals.window = previous;
+      else delete globals.window;
+    }
+    // A tiny window still draws something.
+    expect(layer.count).toBeGreaterThanOrEqual(800);
   });
   it('animates unless told otherwise', () => {
     expect(layer.animated).toBe(true);
