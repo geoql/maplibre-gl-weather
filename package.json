@@ -43,7 +43,7 @@
     "build": "vp pack",
     "check": "vp check",
     "test": "vp test run",
-    "test:e2e": "playwright test",
+    "test:e2e": "pnpm run build:demo && playwright test",
     "prepare": "is-ci || husky",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>maplibre-gl-weather: weather fields and wind on a globe</title>
+    <meta
+      name="description"
+      content="Two MapLibre GL JS globe layers: a smooth quantised weather field and animated wind particles, drawn with projectTile and transform feedback."
+    />
+    <link rel="canonical" href="https://maplibre-gl-weather.geoql.in/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:title" content="maplibre-gl-weather" />
+    <meta
+      property="og:description"
+      content="Weather fields and animated wind particles on a MapLibre globe."
+    />
+    <meta property="og:url" content="https://maplibre-gl-weather.geoql.in/" />
+    <meta name="theme-color" content="#0b0d14" />
+    <script>
+      document.documentElement.dataset.theme = 'dark';
+    </script>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <header class="masthead">
+      <p class="eyebrow">geoql · MapLibre custom layer</p>
+      <h1>maplibre-gl-weather</h1>
+      <p class="lede">
+        A quantised weather field and 20,000 wind particles, on a globe. Both
+        draw with MapLibre&rsquo;s <code>projectTile</code>.
+      </p>
+      <ul class="facts">
+        <li><span>Field</span> u8 grid, two-frame blend</li>
+        <li><span>Wind</span> transform feedback, lon/lat</li>
+        <li><span>Poles</span> sentinel caps, no hole</li>
+      </ul>
+      <p class="demo-note">
+        Sample field: synthetic, generated in the page. Not a live forecast.
+      </p>
+    </header>
+
+    <aside class="panel" aria-label="Layer controls">
+      <div class="row">
+        <label for="blend">Forecast blend</label>
+        <output id="blend-value">0%</output>
+      </div>
+      <input
+        id="blend"
+        type="range"
+        min="0"
+        max="1000"
+        value="0"
+        step="1"
+        aria-describedby="blend-hint"
+      />
+      <p id="blend-hint" class="hint">
+        Two frames, four seconds apart in the loop.
+      </p>
+
+      <div class="row">
+        <label for="particles">Wind particles</label>
+        <input id="particles" type="checkbox" checked />
+      </div>
+
+      <div class="row readout">
+        <span id="readout-label">Temperature at cursor</span>
+        <output id="readout">move over the globe</output>
+      </div>
+
+      <a
+        class="install"
+        href="https://www.npmjs.com/package/@geoql/maplibre-gl-weather"
+        >pnpm add @geoql/maplibre-gl-weather</a
+      >
+    </aside>
+
+    <div class="legend" aria-hidden="true">
+      <span>-40 °C</span>
+      <div class="ramp"></div>
+      <span>+40 °C</span>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

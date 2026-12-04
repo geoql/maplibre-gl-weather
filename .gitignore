@@ -137,3 +137,7 @@ tmp
 
 # Wrangler
 .wrangler
+
+# Playwright
+test-results
+playwright-report

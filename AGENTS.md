@@ -24,6 +24,13 @@ product word, it belongs in a consuming app, not here.
 
 `vp fmt` and `vp lint` are the formatter and linter. Do not add a second one.
 
+`test:e2e` runs against the built demo in Chromium (1440×900) and WebKit
+(393×852): field colour at a projected cell, time blend, hover readout, the
+polar cap, particle motion and frame rate. The frame-rate assertion needs a
+GPU, so it is a local gate, not a CI job. The example's lint target is explicit
+(`vp lint src`) because `vp lint` finds no files when run inside a workspace
+member that the root config does not include.
+
 ## Code rules
 
 - TypeScript, `strict`, no `any` in new code, no non-null `!` on a value that
