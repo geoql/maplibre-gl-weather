@@ -18,6 +18,6 @@ allowBuilds:
   workerd: true
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vite-plus: 1.4.0
+  vite-plus: 1.8.0
 minimumReleaseAgeExclude:
   - maplibre-gl@6.21.0
