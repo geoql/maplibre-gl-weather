@@ -1,6 +1,19 @@
 import { defineConfig } from 'vite-plus';
 
+// Vitest's transform does not understand GLSL, and `pack.loader` only covers
+// the library build. Hand the shader source to the test runner as a string
+// module so a unit test can read the exact text the build inlines.
+const glslAsText = {
+  name: 'glsl-as-text',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    if (!id.endsWith('.glsl')) return null;
+    return { code: `export default ${JSON.stringify(code)};`, map: null };
+  },
+};
+
 export default defineConfig({
+  plugins: [glslAsText],
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
