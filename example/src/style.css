@@ -240,10 +240,12 @@ input[type='checkbox'] {
     display: none;
   }
 
+  /* Leave the bottom strip to MapLibre's attribution: the basemap credit has
+     to stay readable, and the panel is the only thing covering it. */
   .panel {
     left: 12px;
     right: 12px;
-    bottom: 12px;
+    bottom: 44px;
     width: auto;
     padding: 12px;
     gap: 8px;
