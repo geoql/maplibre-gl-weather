@@ -24,6 +24,12 @@ product word, it belongs in a consuming app, not here.
 
 `vp fmt` and `vp lint` are the formatter and linter. Do not add a second one.
 
+`example/scripts/fetch-gfs.ts` regenerates the committed NOAA GFS snapshot the
+demo draws (`example/public/data/`, ~1.2 MB gzipped, public domain). Re-run it
+only when the snapshot should move; the demo must always draw a real run and
+label it. `example/scripts/grib-to-grid.py` is the GRIB2 decoder it shells out to
+(`uv --with cfgrib`).
+
 `test:e2e` runs against the built demo in Chromium (1440×900) and WebKit
 (393×852): field colour at a projected cell, time blend, hover readout, the
 polar cap, particle motion and frame rate. The frame-rate assertion needs a

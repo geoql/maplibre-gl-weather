@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp fmt --check && vp lint src && vp build",
+    "build": "vp fmt --check && vp lint src scripts && vp build",
     "preview": "vp preview",
     "deploy": "wrangler deploy"
   },
