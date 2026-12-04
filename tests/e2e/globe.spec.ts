@@ -233,6 +233,85 @@ test('draws each place its own temperature, not its antipode', async ({
   }
 });
 
+test('fills the viewport when the stylesheet lands after the map', async ({
+  page,
+}) => {
+  // On a slow link the stylesheet applies after the map has been constructed, so
+  // MapLibre measures an unstyled container: a 393 px phone gives a 377 px box
+  // (body margin) and the wrong height. `#map` is `inset: 0` once the CSS lands,
+  // so the container never changes size again and its ResizeObserver never
+  // corrects the canvas — the globe stays in a band at the top of a half-size
+  // buffer, and the rest of the screen is black. This is the portrait defect
+  // seen on a real iPhone, reproduced without one.
+  await page.route('**/*.css', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.__weather?.ready === true, null, {
+    timeout: 90_000,
+  });
+  // Give a late resize every chance to happen; the defect is that none does.
+  await page.waitForTimeout(2000);
+  await settle(page);
+
+  const box = await page.evaluate(() => {
+    const container = document.getElementById('map') as HTMLElement | null;
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    if (!container || !canvas) return null;
+    const ctx = document.createElement('canvas').getContext('2d', {
+      willReadFrequently: true,
+    });
+    const rows = 120;
+    const profile: number[] = [];
+    if (ctx) {
+      ctx.canvas.width = 60;
+      ctx.canvas.height = rows;
+      ctx.drawImage(canvas, 0, 0, 60, rows);
+      const data = ctx.getImageData(0, 0, 60, rows).data;
+      for (let y = 0; y < rows; y += 1) {
+        let max = 0;
+        for (let x = 0; x < 60; x += 1) {
+          const i = (y * 60 + x) * 4;
+          const lum = (data[i] ?? 0) + (data[i + 1] ?? 0) + (data[i + 2] ?? 0);
+          if (lum > max) max = lum;
+        }
+        profile.push(max);
+      }
+    }
+    return {
+      container: [container.clientWidth, container.clientHeight],
+      canvasCss: [canvas.clientWidth, canvas.clientHeight],
+      canvasPixels: [canvas.width, canvas.height],
+      dpr: window.devicePixelRatio,
+      profile,
+    };
+  });
+  expect(box).not.toBeNull();
+
+  // The backing store must cover the container: no half-size canvas.
+  expect(box?.canvasCss, 'canvas fills its container').toEqual(box?.container);
+  expect(
+    box?.canvasPixels,
+    'backing store is the CSS box at the device ratio',
+  ).toEqual([
+    Math.round((box?.container[0] ?? 0) * (box?.dpr ?? 1)),
+    Math.round((box?.container[1] ?? 0) * (box?.dpr ?? 1)),
+  ]);
+
+  // And the picture proves it: no fully black band inside the drawn globe.
+  const profile = box?.profile ?? [];
+  const first = profile.findIndex((max) => max > 12);
+  const last =
+    profile.length - 1 - [...profile].reverse().findIndex((max) => max > 12);
+  const holes: number[] = [];
+  for (let y = first; y <= last; y += 1) {
+    if ((profile[y] ?? 0) <= 12) holes.push(y);
+  }
+  expect(first, 'the globe is drawn').toBeGreaterThanOrEqual(0);
+  expect(holes, 'no black band inside the globe').toEqual([]);
+});
+
 test('moves particles along the real 10 m wind', async ({ page }) => {
   await page.evaluate(() => window.__weather?.toggleParticles(true));
   await settle(page);
