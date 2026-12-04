@@ -262,3 +262,35 @@ input[type='checkbox'] {
     backdrop-filter: none;
   }
 }
+
+/* `?debug=1` only. A diagnostic, so it wins the stacking order and stays
+   readable over the globe on a phone. */
+.debug {
+  position: fixed;
+  z-index: 10;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  max-height: 70vh;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--surface-solid);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+@media (min-width: 721px) {
+  .debug {
+    top: 20px;
+    right: 20px;
+    left: auto;
+    width: 460px;
+  }
+}

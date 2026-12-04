@@ -10,6 +10,7 @@ import {
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './style.css';
+import { installDebugOverlay } from './debug-overlay';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -170,6 +171,11 @@ if (!narrow) {
     'top-right',
   );
 }
+
+// `?debug=1` reports what a phone cannot show a desktop inspector: the viewport
+// against the canvas backing store, the GL limits, and how much of the basemap
+// arrived.
+if (params.has('debug')) installDebugOverlay(map);
 
 const $blend = byId<HTMLInputElement>('blend');
 const $blendValue = byId<HTMLOutputElement>('blend-value');
