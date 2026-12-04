@@ -7,7 +7,7 @@ uniform vec3 u_merc; // offsetX, offsetY, scale (1 / 2^zoom)
 out vec2 v_merc;
 
 void main() {
-  vec2 local = a_pos / 8192.0;
+  vec2 local = a_pos / WEATHER_EXTENT;
   // Clamping folds the pole sentinel onto the texture edge instead of letting
   // it interpolate a wild mercator y across the polar cap.
   v_merc = clamp(u_merc.xy + local * u_merc.z, 0.0, 1.0);

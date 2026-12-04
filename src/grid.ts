@@ -30,7 +30,10 @@ export function decodeGrid(bytes: Uint8Array, meta: GridMeta): Grid {
     bytes,
     valueAt(lon: number, lat: number): number | null {
       if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
-      const col = Math.floor((lon - lonMin) / step);
+      // Longitude 180 is the same meridian as -180; wrap it so a pointer on the
+      // antimeridian reads the first column instead of reporting no data.
+      const wrapped = lon === 180 ? -180 : lon;
+      const col = Math.floor((wrapped - lonMin) / step);
       const row = Math.floor((latMax - lat) / step);
       if (col < 0 || col >= width || row < 0 || row >= height) return null;
       const byte = bytes[row * width + col];

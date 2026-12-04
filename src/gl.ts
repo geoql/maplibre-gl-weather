@@ -31,8 +31,11 @@ export function link(
 ): WebGLProgram {
   const program = gl.createProgram();
   if (!program) throw new Error('could not create a program');
-  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertex));
-  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragment));
+  const stages = [
+    compile(gl, gl.VERTEX_SHADER, vertex),
+    compile(gl, gl.FRAGMENT_SHADER, fragment),
+  ];
+  for (const shader of stages) gl.attachShader(program, shader);
   if (attributes) {
     attributes.forEach((name, index) => {
       gl.bindAttribLocation(program, index, name);
@@ -46,6 +49,12 @@ export function link(
     );
   }
   gl.linkProgram(program);
+  // The program owns its compiled stages now; leaving them attached leaks two
+  // shader objects per variant per context.
+  for (const shader of stages) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const log = gl.getProgramInfoLog(program);
     gl.deleteProgram(program);

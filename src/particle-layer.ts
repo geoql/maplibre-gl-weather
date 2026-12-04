@@ -29,6 +29,11 @@ export interface ParticleLayerOptions {
   readonly color?: string;
   /** Seconds of motion a streak draws; defaults to `90`. */
   readonly trail?: number;
+  /**
+   * Animate. Defaults to `false` when the user prefers reduced motion, so a
+   * static, fully drawn particle snapshot is what they get instead.
+   */
+  readonly animated?: boolean;
 }
 
 type Uniforms = Record<string, WebGLUniformLocation | null>;
@@ -86,6 +91,15 @@ const UPDATE_FRAGMENT = [
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(Math.max(value, low), high);
 
+/** `true` when the user asked the OS to reduce motion (and we are in a browser). */
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 /** A tiny deterministic PRNG so a screenshot of the demo is reproducible. */
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
@@ -112,6 +126,8 @@ export class WindParticleLayer implements CustomLayerInterface {
   readonly type = 'custom' as const;
   readonly id: string;
   readonly count: number;
+  /** Whether the layer advects and repaints; see {@link ParticleLayerOptions.animated}. */
+  readonly animated: boolean;
 
   private u: Grid | null;
   private v: Grid | null;
@@ -142,6 +158,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.fade = clamp(options.fade ?? 0.96, 0, 1);
     this.trail = Math.max(0, options.trail ?? 90);
     this.color = parseColor(options.color ?? 'rgba(255, 255, 255, 0.9)');
+    this.animated = options.animated ?? !prefersReducedMotion();
     this.assertSameGrid(options.u, options.v);
   }
 
@@ -178,17 +195,17 @@ export class WindParticleLayer implements CustomLayerInterface {
     return [nextLon, nextLat];
   }
 
-  onAdd(
-    map: MaplibreMap,
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-  ): void {
+  onAdd(map: MaplibreMap, gl: WebGL2RenderingContext): void {
     this.map = map;
-    this.ensure(gl as WebGL2RenderingContext);
+    this.context = gl;
+    map.on('webglcontextlost', this.onContextLost);
+    this.ensure(gl);
   }
 
   onRemove(): void {
+    this.map?.off('webglcontextlost', this.onContextLost);
     const gl = this.context;
-    if (gl) {
+    if (gl && this.update) {
       if (this.update) gl.deleteProgram(this.update.program);
       for (const bundle of this.drawPrograms.values()) {
         gl.deleteProgram(bundle.program);
@@ -207,6 +224,14 @@ export class WindParticleLayer implements CustomLayerInterface {
         if (texture) gl.deleteTexture(texture);
       }
     }
+    this.release();
+    this.map = null;
+    this.context = null;
+    this.lastTime = 0;
+  }
+
+  /** Drop every driver handle. Safe while the context is already lost. */
+  private release(): void {
     this.update = null;
     this.drawPrograms.clear();
     this.buffers = null;
@@ -216,16 +241,17 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.transformFeedback = null;
     this.windTextures.fill(null);
     this.uploaded.fill(null);
-    this.map = null;
-    this.context = null;
-    this.lastTime = 0;
   }
 
-  render(
-    gl: WebGLRenderingContext | WebGL2RenderingContext,
-    options: CustomRenderMethodInput,
-  ): void {
-    const context = gl as WebGL2RenderingContext;
+  private readonly onContextLost = (): void => {
+    // MapLibre removes custom layers when the context is lost and calls
+    // onRemove(); this handler only guarantees no stale handle survives if a
+    // host re-adds the same instance. See README "Context loss".
+    this.release();
+  };
+
+  render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    const context = gl;
     this.context = context;
     if (!this.u || !this.v) return;
     this.ensure(context);
@@ -236,35 +262,41 @@ export class WindParticleLayer implements CustomLayerInterface {
     const draw = this.drawProgram(context, options);
     this.uploadWind(context);
 
-    const dt = this.advanceTime();
-    this.bindWindTextures(context);
-    context.useProgram(update.program);
-    this.setWindUniforms(context, update.uniforms);
-    context.uniform1f(update.uniforms['u_dt'] ?? null, dt);
-    context.uniform1f(update.uniforms['u_speed'] ?? null, this.speed);
+    if (this.animated) {
+      const dt = this.advanceTime();
+      this.bindWindTextures(context);
+      context.useProgram(update.program);
+      this.setWindUniforms(context, update.uniforms);
+      context.uniform1f(update.uniforms['u_dt'] ?? null, dt);
+      context.uniform1f(update.uniforms['u_speed'] ?? null, this.speed);
 
-    context.bindVertexArray(this.updateVao);
-    context.bindTransformFeedback(
-      context.TRANSFORM_FEEDBACK,
-      this.transformFeedback,
-    );
-    context.bindBufferBase(
-      context.TRANSFORM_FEEDBACK_BUFFER,
-      0,
-      buffers.target,
-    );
-    context.enable(context.RASTERIZER_DISCARD);
-    context.beginTransformFeedback(context.POINTS);
-    context.drawArrays(context.POINTS, 0, this.count);
-    context.endTransformFeedback();
-    context.disable(context.RASTERIZER_DISCARD);
-    context.bindBufferBase(context.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-    context.bindTransformFeedback(context.TRANSFORM_FEEDBACK, null);
+      context.bindVertexArray(this.updateVao);
+      context.bindTransformFeedback(
+        context.TRANSFORM_FEEDBACK,
+        this.transformFeedback,
+      );
+      context.bindBufferBase(
+        context.TRANSFORM_FEEDBACK_BUFFER,
+        0,
+        buffers.target,
+      );
+      context.enable(context.RASTERIZER_DISCARD);
+      context.beginTransformFeedback(context.POINTS);
+      context.drawArrays(context.POINTS, 0, this.count);
+      context.endTransformFeedback();
+      context.disable(context.RASTERIZER_DISCARD);
+      context.bindBufferBase(context.TRANSFORM_FEEDBACK_BUFFER, 0, null);
+      context.bindTransformFeedback(context.TRANSFORM_FEEDBACK, null);
 
-    const previous = buffers.source;
-    buffers.source = buffers.target;
-    buffers.target = previous;
-    this.bindStateBuffer(context, buffers.source);
+      const previous = buffers.source;
+      buffers.source = buffers.target;
+      buffers.target = previous;
+      this.bindStateBuffer(context, buffers.source);
+    } else {
+      // Paused: advance nothing, but treat a long pause as "now" so a later
+      // resume does not jump the particles forward by the paused duration.
+      this.lastTime = 0;
+    }
 
     context.bindVertexArray(this.drawVao);
     context.useProgram(draw.program);
@@ -293,7 +325,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     context.disable(context.BLEND);
     context.bindVertexArray(null);
 
-    this.map?.triggerRepaint();
+    if (this.animated) this.map?.triggerRepaint();
   }
 
   private ensure(gl: WebGL2RenderingContext): void {
@@ -317,7 +349,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     for (let i = 0; i < this.count; i += 1) {
       states[i * 4] = random() * 360 - 180;
       states[i * 4 + 1] = random() * 160 - 80;
-      states[i * 4 + 2] = random() * 210;
+      states[i * 4 + 2] = 0.6 + random() * 210;
       states[i * 4 + 3] = random() * 0.999;
     }
 

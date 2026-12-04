@@ -53,7 +53,13 @@ export function globeProgramSource(
     .replace(/[^A-Za-z0-9]/g, '_')
     .toUpperCase()} 1`;
 
-  const vertex = ['#version 300 es', marker, prelude, parts.vertex]
+  const vertex = [
+    '#version 300 es',
+    marker,
+    `#define WEATHER_EXTENT ${TILE_EXTENT}.0`,
+    prelude,
+    parts.vertex,
+  ]
     .filter((line) => line.length > 0)
     .join('\n');
   const fragment = ['#version 300 es', parts.fragment].join('\n');

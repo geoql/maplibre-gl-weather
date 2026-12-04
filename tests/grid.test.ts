@@ -25,9 +25,35 @@ describe('decodeGrid', () => {
     expect(grid.valueAt(0, 0)).toBeNull();
     expect(grid.valueAt(70, 40)).toBeNull();
   });
+  it('wraps longitude 180 to the first column instead of reporting no data', () => {
+    // A global grid: column 0 starts at -180, so 180 is the same meridian.
+    const bytes = new Uint8Array(360 * 3);
+    bytes[0] = 7;
+    const global = decodeGrid(bytes, { ...META, width: 360, lonMin: -180 });
+    expect(global.valueAt(-180, 32)).toBeCloseTo(-12 + 0.7, 6);
+    expect(global.valueAt(180, 32)).toBeCloseTo(-12 + 0.7, 6);
+  });
   it('rejects a byte count that is not width × height', () => {
     expect(() => decodeGrid(BYTES.subarray(1), META)).toThrow(
       /expected 12 bytes, got 11/,
     );
+  });
+  it('decodes a production-size 1440×721 grid, row-major from the north', () => {
+    const meta = {
+      ...META,
+      width: 1440,
+      height: 721,
+      lonMin: -180,
+      latMax: 90,
+      step: 0.25,
+    };
+    const bytes = new Uint8Array(1440 * 721);
+    bytes[0] = 123; // north-west corner: (-180, 90)
+    bytes[720 * 1440 + 1] = 45; // south edge, second column: (-179.75, -90)
+    const real = decodeGrid(bytes, meta);
+    expect(real.valueAt(-180, 90)).toBeCloseTo(-12 + 123 * 0.1, 6);
+    expect(real.valueAt(-179.75, -90)).toBeCloseTo(-12 + 45 * 0.1, 6);
+    // 180 is the wrapped first column of the last row.
+    expect(real.valueAt(180, 90)).toBeCloseTo(-12 + 123 * 0.1, 6);
   });
 });
