@@ -59,9 +59,29 @@ interface Buffers {
   target: WebGLBuffer;
 }
 
+/** Where the camera was when the particles were last placed for it. */
+interface Camera {
+  lon: number;
+  lat: number;
+  zoom: number;
+}
+
 const STATE_ATTRIBUTE = 0;
 const PREV_ATTRIBUTE = 1;
 const CORNER_ATTRIBUTE = 2;
+
+/**
+ * A camera change this large, in zoom levels plus screen widths, reseeds every
+ * particle at once: a zoom of more than a quarter level, or a pan of a quarter of
+ * the canvas.
+ */
+const RESEED_JUMP = 0.25;
+/**
+ * While the camera keeps moving, reseed at least this often, in frames. A zoom
+ * that never pauses would otherwise keep the particles bunched in the area the
+ * previous view covered.
+ */
+const RESEED_FRAMES = 12;
 
 /** CSS pixels per second, per m/s of wind, at `speed: 1`. */
 const PIXELS_PER_SECOND_PER_MS = 8;
@@ -84,6 +104,8 @@ const UPDATE_UNIFORMS = [
   'u_dt',
   'u_step',
   'u_viewport',
+  'u_reseed',
+  'u_view_centre',
 ] as const;
 
 const PROJECTION_UNIFORMS = [
@@ -174,6 +196,9 @@ export class WindParticleLayer implements CustomLayerInterface {
   private readonly uploaded: (Grid | null)[] = [null, null];
   private lastTime = 0;
   private lastView = '';
+  private lastCamera: Camera | null = null;
+  private movingFrames = 0;
+  private reseedPending = false;
 
   constructor(options: ParticleLayerOptions) {
     this.id = options.id ?? 'maplibre-gl-weather-particles';
@@ -244,7 +269,7 @@ export class WindParticleLayer implements CustomLayerInterface {
    *
    * @param limit - How many particles to read; defaults to all of them.
    */
-  readStates(limit = this.count): Float32Array {
+  readStates(limit: number = this.count): Float32Array {
     const gl = this.context;
     const buffers = this.buffers;
     const wanted = Math.min(Math.max(Math.round(limit), 0), this.count);
@@ -309,6 +334,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.ensureTrail(gl);
     const projection = options.defaultProjectionData;
     const dt = this.animated ? this.advanceTime() : 0;
+    if (this.animated) this.evaluateCamera();
 
     if (this.animated) {
       this.stepParticles(gl, update, buffers, dt, projection);
@@ -343,6 +369,17 @@ export class WindParticleLayer implements CustomLayerInterface {
     gl.uniform1f(update.uniforms['u_dt'] ?? null, dt);
     gl.uniform1f(update.uniforms['u_step'] ?? null, this.stepDegrees(dt));
     gl.uniform4f(update.uniforms['u_viewport'] ?? null, ...this.viewport());
+    const centre = this.map?.getCenter();
+    gl.uniform2f(
+      update.uniforms['u_view_centre'] ?? null,
+      centre?.lng ?? 0,
+      centre?.lat ?? 0,
+    );
+    gl.uniform1f(
+      update.uniforms['u_reseed'] ?? null,
+      this.reseedPending ? 1 : 0,
+    );
+    this.reseedPending = false;
 
     gl.bindVertexArray(this.updateVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.source);
@@ -473,6 +510,63 @@ export class WindParticleLayer implements CustomLayerInterface {
     const pxPerDegree = Math.hypot(b.x - a.x, b.y - a.y);
     if (!(pxPerDegree > 0)) return 0;
     return (dt * PIXELS_PER_SECOND_PER_MS * this.speed) / pxPerDegree;
+  }
+
+  /**
+   * Decide whether this frame starts every particle again.
+   *
+   * A particle is only replaced when it leaves the screen or its life runs out,
+   * which is wrong the moment the camera moves: zoom out and the particles of the
+   * previous, smaller view are still on screen, so they stay bunched in the part
+   * of the new view the old one covered, and only disperse as they die one at a
+   * time. A camera change therefore reseeds: at once for a jump (or the frame
+   * motion stops), and every {@link RESEED_FRAMES} frames while it keeps moving.
+   */
+  private evaluateCamera(): void {
+    const map = this.map;
+    if (!map) return;
+    const centre = map.getCenter();
+    const camera: Camera = {
+      lon: centre.lng,
+      lat: centre.lat,
+      zoom: map.getZoom(),
+    };
+    const last = this.lastCamera;
+    this.lastCamera = camera;
+    if (!last) return;
+
+    const zoomDelta = Math.abs(camera.zoom - last.zoom);
+    const panFraction = this.panFraction(last, camera);
+    const change = zoomDelta + panFraction;
+
+    if (change >= RESEED_JUMP) {
+      this.reseedPending = true;
+      this.movingFrames = 0;
+      return;
+    }
+    if (change > 5e-4) {
+      this.movingFrames += 1;
+      if (this.movingFrames >= RESEED_FRAMES) {
+        this.reseedPending = true;
+        this.movingFrames = 0;
+      }
+      return;
+    }
+    // Settled: the last frame of a move redistributes, so the view is uniform as
+    // soon as the camera stops rather than after the particles die.
+    if (this.movingFrames > 0) this.reseedPending = true;
+    this.movingFrames = 0;
+  }
+
+  /** How far the camera panned, as a fraction of the canvas diagonal. */
+  private panFraction(from: Camera, to: Camera): number {
+    const map = this.map;
+    const canvas = map?.getCanvas();
+    if (!map || !canvas) return 0;
+    const a = map.project([from.lon, from.lat]);
+    const b = map.project([to.lon, to.lat]);
+    const diagonal = Math.hypot(canvas.clientWidth, canvas.clientHeight) || 1;
+    return Math.hypot(b.x - a.x, b.y - a.y) / diagonal;
   }
 
   /** The lon/lat box a particle may be born in. */

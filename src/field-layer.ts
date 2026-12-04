@@ -27,8 +27,20 @@ export interface FieldLayerOptions {
   readonly palette: readonly string[];
   /** Overall opacity, `0..1`; defaults to `0.85`. */
   readonly opacity?: number;
-  /** Zoom range over which the field fades out; defaults to `[7, 9]`. */
+  /**
+   * Zoom range over which the field fades out, `[from, to]`. Off by default: the
+   * field is drawn at every zoom the map allows, so zooming into a coast does not
+   * replace the weather with a bare basemap.
+   */
   readonly fadeRamp?: readonly [number, number];
+  /**
+   * Zoom above which the field is not drawn at all; defaults to `Infinity`.
+   *
+   * For a consumer that wants the weather to give way to street detail, this is
+   * the honest switch: one cut at a zoom, instead of a fade that leaves the layer
+   * half-there.
+   */
+  readonly maxzoom?: number;
 }
 
 interface ProgramBundle {
@@ -100,7 +112,8 @@ export class WeatherFieldLayer implements CustomLayerInterface {
   private mix: number;
   private readonly palette: readonly string[];
   private opacity: number;
-  private readonly fadeRamp: readonly [number, number];
+  private readonly fadeRamp: readonly [number, number] | null;
+  private readonly maxzoom: number;
   private readonly tiles: readonly WorldTile[] = worldTiles();
 
   private map: MaplibreMap | null = null;
@@ -120,8 +133,11 @@ export class WeatherFieldLayer implements CustomLayerInterface {
     this.mix = clamp01(options.mix ?? 0);
     this.palette = options.palette;
     this.opacity = clamp01(options.opacity ?? 0.85);
-    const fade = options.fadeRamp ?? [7, 9];
-    this.fadeRamp = [Math.min(fade[0], fade[1]), Math.max(fade[0], fade[1])];
+    const fade = options.fadeRamp ?? null;
+    this.fadeRamp = fade
+      ? [Math.min(fade[0], fade[1]), Math.max(fade[0], fade[1])]
+      : null;
+    this.maxzoom = options.maxzoom ?? Number.POSITIVE_INFINITY;
   }
 
   /** Replace the frame(s) on screen. `mix` defaults to the current value. */
@@ -328,7 +344,10 @@ export class WeatherFieldLayer implements CustomLayerInterface {
 
   private fade(): number {
     const zoom = this.map?.getZoom() ?? 0;
-    const [start, end] = this.fadeRamp;
+    if (zoom > this.maxzoom) return 0;
+    const ramp = this.fadeRamp;
+    if (!ramp) return 1;
+    const [start, end] = ramp;
     if (end <= start) return zoom >= end ? 0 : 1;
     const t = clamp01((zoom - start) / (end - start));
     return 1 - t * t * (3 - 2 * t);

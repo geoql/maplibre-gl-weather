@@ -6,6 +6,7 @@ interface WeatherDebug {
   run: string;
   map: {
     project(point: [number, number]): { x: number; y: number };
+    unproject(point: [number, number]): { lng: number; lat: number };
     getCanvas(): HTMLCanvasElement;
     once(event: string, listener: () => void): void;
     getCenter(): { lng: number; lat: number };

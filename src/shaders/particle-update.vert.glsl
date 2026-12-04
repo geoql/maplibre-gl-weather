@@ -16,6 +16,15 @@ uniform float u_dt;
 uniform float u_step;
 // Where a new particle may be born: the visible lon/lat box.
 uniform vec4 u_viewport; // lonMin, latMin, lonMax, latMax
+// 1 to make every particle start again this frame: the camera moved far enough
+// that the old positions would bunch into the part of the screen the previous
+// view covered.
+uniform float u_reseed;
+// The camera's own lon/lat. A particle has to be spread evenly over PIXELS, and
+// sampling the lon/lat box evenly does not do that: near the horizon the sphere
+// squeezes into a few pixels, so a box sample lands there far too often, and a
+// high latitude cell covers less screen than an equatorial one.
+uniform vec2 u_view_centre;
 
 const float NO_DATA = 254.5 / 255.0;
 const float WEATHER_PI = 3.141592653589793;
@@ -74,7 +83,29 @@ bool isVisible(vec2 lonlat) {
   return abs(ndc.x) <= 1.0 && abs(ndc.y) <= 1.0;
 }
 
-/** A birth position: uniform over the visible box, on screen, with wind. */
+/**
+ * How much screen a lon/lat cell occupies, relative to one at the camera's own
+ * centre: `cos(lat)` because a degree of longitude is shorter towards a pole, and
+ * `cos(theta)` squared because on a perspective view the sphere compresses into
+ * the horizon far faster than a flat cosine suggests. Without this the rim of the
+ * globe gets several times the density of its face.
+ */
+float screenWeight(vec2 lonlat, float accept) {
+  float lat = radians(lonlat.y);
+  float centreLat = radians(u_view_centre.y);
+  float cosLat = cos(lat);
+  float cosTheta =
+    sin(lat) * sin(centreLat) +
+    cosLat * cos(centreLat) * cos(radians(lonlat.x - u_view_centre.x));
+  // The weight is also the acceptance probability, so a candidate that scores
+  // low is often rejected and another one is tried.
+  return cosLat * pow(max(cosTheta, 0.0), 2.0) > accept ? 1.0 : 0.0;
+}
+
+/**
+ * A birth position, uniform over the screen: propose from the lon/lat box, then
+ * accept in proportion to the screen area the proposal covers.
+ */
 vec2 spawn(float salt) {
   vec2 candidate = vec2(0.0);
   for (int i = 0; i < 8; i += 1) {
@@ -83,7 +114,12 @@ vec2 spawn(float salt) {
       mix(u_viewport.x, u_viewport.z, rand(s)),
       mix(u_viewport.y, u_viewport.w, rand(s + 3.7))
     );
-    if (isVisible(candidate) && hasData(candidate)) break;
+    float accept = rand(s + 11.3);
+    if (
+      screenWeight(candidate, accept) > 0.5 &&
+      isVisible(candidate) &&
+      hasData(candidate)
+    ) break;
   }
   return candidate;
 }
@@ -95,7 +131,7 @@ void main() {
   float seed = state.w;
   float life = 6.0 + 14.0 * rand(seed * 91.7 + 3.3);
 
-  bool live = hasData(pos) && isVisible(pos);
+  bool live = u_reseed < 0.5 && hasData(pos) && isVisible(pos);
   if (live) {
     vec2 wind = windAt(pos);
     // A degree of latitude covers 1/cos(lat) of the pixels a degree of longitude
