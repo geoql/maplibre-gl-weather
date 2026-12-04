@@ -11,6 +11,7 @@ import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './style.css';
 import { installDebugOverlay } from './debug-overlay';
+import { keepMapSized } from './map-size';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -176,6 +177,10 @@ if (!narrow) {
 // against the canvas backing store, the GL limits, and how much of the basemap
 // arrived.
 if (params.has('debug')) installDebugOverlay(map);
+
+// A canvas measured before the stylesheet applied is never measured again; see
+// `keepMapSized`.
+keepMapSized(map);
 
 const $blend = byId<HTMLInputElement>('blend');
 const $blendValue = byId<HTMLOutputElement>('blend-value');
