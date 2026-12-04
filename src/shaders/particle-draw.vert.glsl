@@ -10,6 +10,7 @@ uniform vec2 u_wind_scale;
 uniform vec2 u_wind_u_range;
 uniform vec2 u_wind_v_range;
 uniform float u_trail;
+uniform float u_speed;
 uniform float u_projection; // 1 = globe, 0 = mercator
 
 out float v_alpha;
@@ -48,7 +49,7 @@ void main() {
   vec2 back = vec2(
     wind.x / (METERS_PER_DEGREE * cosLat),
     wind.y / METERS_PER_DEGREE
-  ) * u_trail;
+  ) * u_trail * u_speed;
 
   vec2 at = a_corner > 0.5 ? pos - back : pos;
   at.x = mod(at.x + 180.0, 360.0) - 180.0;

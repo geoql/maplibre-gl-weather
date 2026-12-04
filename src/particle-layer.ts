@@ -262,6 +262,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     this.bindWindTextures(context);
     this.setWindUniforms(context, draw.uniforms);
     context.uniform1f(draw.uniforms['u_trail'] ?? null, this.trail);
+    context.uniform1f(draw.uniforms['u_speed'] ?? null, this.speed);
     context.uniform1f(
       draw.uniforms['u_projection'] ?? null,
       options.shaderData.variantName === 'globe' ? 1 : 0,

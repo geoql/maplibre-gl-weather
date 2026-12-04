@@ -77,7 +77,6 @@ export default defineConfig({
       '*.lock',
       'CHANGELOG.md',
       'jsr.json',
-      'example',
     ],
   },
 });

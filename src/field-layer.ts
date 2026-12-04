@@ -117,6 +117,12 @@ export class WeatherFieldLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Set the blend position, `0` = first frame, `1` = second. */
+  setMix(mix: number): void {
+    this.mix = clamp01(mix);
+    this.map?.triggerRepaint();
+  }
+
   /** Set the overall opacity, `0..1`. */
   setOpacity(opacity: number): void {
     this.opacity = clamp01(opacity);
