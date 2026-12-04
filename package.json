@@ -44,6 +44,7 @@
     "check": "vp check",
     "test": "vp test run",
     "test:e2e": "pnpm run build:demo && playwright test",
+    "test:e2e:ci": "pnpm run build:demo && playwright test --project=chromium-desktop --reporter=line",
     "prepare": "is-ci || husky",
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
@@ -54,7 +55,7 @@
     "publish:jsr": "pnpm dlx jsr publish",
     "dev:demo": "pnpm --filter ./example dev",
     "build:demo": "pnpm run build && pnpm --filter ./example build",
-    "deploy:demo": "pnpm run build:demo && pnpm --filter ./example deploy"
+    "deploy:demo": "pnpm run build:demo && pnpm --filter ./example run deploy"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
