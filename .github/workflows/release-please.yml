@@ -27,8 +27,11 @@ jobs:
         uses: googleapis/release-please-action@v5
         with:
           # Same token as the sibling geoql repos. The fallback keeps a repo
-          # that has not been given the PAT yet from failing every push; with
-          # ACTIONS_ALLOW_GITHUB_TOKEN it opens the release PR too.
+          # that has not been given the PAT yet from failing every push. A
+          # GITHUB_TOKEN run can still open the release PR while the repo
+          # setting "Allow GitHub Actions to create and approve pull requests"
+          # is on; with a PAT, that PR's own checks run instead of being held
+          # for approval.
           token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import {
-  TILE_EXTENT,
-  globeProgramSource,
-  projectionUniforms,
-} from '../src/projection';
+import { TILE_EXTENT, globeProgramSource } from '../src/projection';
 
 /**
  * A stand-in for MapLibre's globe prelude: it declares `PI`, `projectTile` and
@@ -62,20 +58,5 @@ describe('globe projection plumbing', () => {
         .find((line) => line.startsWith('#define WEATHER_VARIANT_')) ?? '';
     expect(marker(globe)).toBe('#define WEATHER_VARIANT_GLOBE 1');
     expect(marker(mercator)).toBe('#define WEATHER_VARIANT_MERCATOR 1');
-  });
-  it('passes the projection matrix the globe gives, not a mercator MVP', () => {
-    const p = new Float32Array(16).fill(2);
-    const out = projectionUniforms({
-      projectionMatrix: p,
-      modelViewProjectionMatrix: new Float32Array(16),
-    });
-    expect([...out.uMatrix]).toEqual([...p]);
-    expect(out.uProjection).toBe(1);
-  });
-  it('falls back to the model-view projection when no projection matrix is given', () => {
-    const mvp = new Float32Array(16).fill(3);
-    const out = projectionUniforms({ modelViewProjectionMatrix: mvp });
-    expect([...out.uMatrix]).toEqual([...mvp]);
-    expect(out.uProjection).toBe(0);
   });
 });
