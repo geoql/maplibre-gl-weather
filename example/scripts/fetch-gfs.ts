@@ -82,6 +82,15 @@ interface Frame {
   readonly file: string;
 }
 
+/** Where a decoded grid sits and how a byte becomes a value. */
+interface GridMeta {
+  readonly width: number;
+  readonly height: number;
+  readonly lonMin: number;
+  readonly latMax: number;
+  readonly step: number;
+}
+
 const args = process.argv.slice(2);
 const arg = (name: string): string | undefined => {
   const index = args.indexOf(`--${name}`);
@@ -175,8 +184,10 @@ async function main(): Promise<void> {
   }
 
   const script = join('example', 'scripts', 'grib-to-grid.py');
+  const metas: GridMeta[] = [];
   for (const { field, file } of files) {
     const raw = join(TMP, `${field.key}.bin`);
+    const metaFile = join(TMP, `${field.key}.meta.json`);
     execFileSync(
       'uv',
       [
@@ -197,13 +208,28 @@ async function main(): Promise<void> {
         String(field.offset),
         String(field.scale),
         field.kelvin ? 'kelvin' : 'plain',
+        metaFile,
       ],
       { stdio: 'inherit' },
     );
+    const meta = JSON.parse(readFileSync(metaFile, 'utf8')) as GridMeta;
+    const first = metas[0];
+    if (first && JSON.stringify(first) !== JSON.stringify(meta)) {
+      throw new Error(
+        `${field.key} sits on a different grid: ${JSON.stringify(meta)}`,
+      );
+    }
+    metas.push(meta);
     const bytes = gzipSync(readFileSync(raw), { level: 9 });
     writeFileSync(join(OUT, `${field.key}.grid.gz`), bytes);
     console.log(`${field.key}: ${(bytes.length / 1024).toFixed(0)} KB gz`);
   }
+
+  // The grid block is copied from the decoder, never typed by hand: a hardcoded
+  // `lonMin`/`latMax` that disagrees with the bytes is how the field ends up
+  // drawn on the wrong half of the planet.
+  const grid = metas[0];
+  if (!grid) throw new Error('no grid decoded');
 
   const day = `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`;
   const frame = (hourNumber: number, file: string): Frame => ({
@@ -219,7 +245,7 @@ async function main(): Promise<void> {
     attribution: 'NOAA/NCEP GFS, public domain',
     run: `${day} ${hour}Z`,
     runIso: `${day}T${hour}:00:00Z`,
-    grid: { width: 1440, height: 721, lonMin: -180, latMax: 90, step: 0.25 },
+    grid,
     frames: [frame(3, 't2m-f003.grid.gz'), frame(6, 't2m-f006.grid.gz')],
     wind: {
       u: 'ugrd10-f003.grid.gz',

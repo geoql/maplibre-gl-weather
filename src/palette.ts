@@ -58,10 +58,13 @@ export function parseColor(value: string): Rgba {
  * Build a 256-texel RGBA ramp from evenly spaced palette stops, low → high.
  *
  * The ramp is what the field shader samples, so a two-colour palette still
- * yields a smooth 256-step gradient. An empty palette yields a transparent
- * ramp (the field draws nothing) rather than an opaque black one.
+ * yields a smooth 256-step gradient.
  *
- * @param palette - 1..256 hex stops; stop `i` sits at `i / (n - 1)`.
+ * @param palette - 1..256 stops, `#rrggbb` or `rgb()`/`rgba()`; stop `i` sits at
+ * `i / (n - 1)`. An empty palette throws rather than drawing nothing, and one
+ * longer than 256 stops throws rather than dropping stops.
+ * @throws When there are fewer than 1 or more than 256 stops, or a stop is not a
+ * colour.
  */
 export function buildRamp(palette: readonly string[]): Uint8Array {
   if (palette.length < 1 || palette.length > 256) {

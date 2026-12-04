@@ -34,9 +34,10 @@ map.on('webglcontextrestored', () => {
 });
 ```
 
-Both layers default `animated` to `false` when the user prefers reduced motion, so
-the field still draws and the particles are a static snapshot. Pass
-`animated: true` to override.
+`WindParticleLayer` defaults `animated` to `false` when the user prefers reduced
+motion, so the particles draw once as a still frame and stop repainting. The
+field layer never animates by itself: its two-frame blend moves only when you
+call `setMix()`. Pass `animated: true` to override the particle default.
 
 ## Requirements
 

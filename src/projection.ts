@@ -1,5 +1,5 @@
 import { createTileMesh } from 'maplibre-gl';
-import type { Map as MaplibreMap, TileMesh } from 'maplibre-gl';
+import type { TileMesh } from 'maplibre-gl';
 import positionsVertex from './shaders/positions.vert.glsl';
 
 /**
@@ -65,58 +65,6 @@ export function globeProgramSource(
   const fragment = ['#version 300 es', parts.fragment].join('\n');
 
   return { vertex: `${vertex}\n`, fragment: `${fragment}\n` };
-}
-
-const IDENTITY = new Float32Array([
-  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
-]);
-
-/** The matrices MapLibre hands a custom layer. */
-export interface ProjectionMatrices {
-  readonly projectionMatrix?: Float32Array | null;
-  readonly modelViewProjectionMatrix?: Float32Array | null;
-}
-
-/** The matrix a world-space draw uses, plus which path it came from. */
-export interface ProjectionUniforms {
-  readonly uMatrix: Float32Array;
-  /** `1` when the globe supplied a projection matrix, `0` for the MVP fallback. */
-  readonly uProjection: 1 | 0;
-}
-
-/**
- * Pick the matrix a custom layer draws its world with.
- *
- * On the globe MapLibre supplies a projection matrix; the mercator-only path
- * has no globe matrix, so the model-view projection is the fallback. Keeping
- * the choice in one place stops a layer passing a mercator MVP onto the globe
- * (which draws nothing visible and throws no error).
- */
-export function projectionUniforms(
-  input: ProjectionMatrices,
-): ProjectionUniforms {
-  const projection = input.projectionMatrix;
-  if (projection && projection.length === 16) {
-    return { uMatrix: projection, uProjection: 1 };
-  }
-  return {
-    uMatrix: input.modelViewProjectionMatrix ?? IDENTITY,
-    uProjection: 0,
-  };
-}
-
-/**
- * The whole world as one plate carrée tile mesh (z0, both poles extended).
- *
- * `y = ±32767` is the pole sentinel: `projectTile` maps it to the pole, which
- * closes the black hole a hand-built 0..1 mercator grid leaves at each pole.
- */
-export function plateCarreeMesh(map: MaplibreMap): TileMesh {
-  const granularity =
-    map.style?.projection?.subdivisionGranularity.tile.getGranularityForZoomLevel(
-      0,
-    ) ?? 128;
-  return tileMesh(granularity, true, true);
 }
 
 /**
