@@ -4,6 +4,13 @@ import { TEMPERATURE_ORACLE, WIND_ORACLE } from '../fixtures/field-oracle';
 interface WeatherDebug {
   ready: boolean;
   run: string;
+  map: {
+    project(point: [number, number]): { x: number; y: number };
+    getCanvas(): HTMLCanvasElement;
+    once(event: string, listener: () => void): void;
+    getCenter(): { lng: number; lat: number };
+  };
+  pointer: [number, number] | null;
   field: {
     id: string;
     valueAt(lon: number, lat: number): number | null;
@@ -19,11 +26,11 @@ interface WeatherDebug {
       lat: number,
       seconds: number,
     ): readonly [number, number];
+    readStates(limit?: number): Float32Array;
   };
   setMix(mix: number): void;
   sample(lon: number, lat: number): [number, number, number, number];
   project(lon: number, lat: number): [number, number];
-  pointer: [number, number] | null;
   toggleParticles(on: boolean): void;
   jump(center: [number, number], zoom: number): Promise<void>;
   spin(ms: number): Promise<{ fps: number; p95: number; frames: number }>;
@@ -318,11 +325,10 @@ test('moves particles along the real 10 m wind', async ({ page }) => {
 
   // One minute of travel, converted on the sphere by hand rather than by
   // asking the layer: 111 320 m per degree, cos(lat) on the longitude axis.
-  // The demo multiplies advection by `speed: 400` (a presentation choice, like
-  // its palette) and the grid is quantised at 0.5 m/s, so the magnitude is
-  // checked to 10 % and the direction exactly.
+  // `advect` is the geographic twin of the advection: real wind, real seconds.
+  // The grid is quantised at 0.5 m/s, so the magnitude is checked to 10 % and
+  // the direction exactly.
   const seconds = 60;
-  const speed = 400;
   const metresPerDegree = 111_320;
 
   for (const wind of WIND_ORACLE) {
@@ -336,9 +342,9 @@ test('moves particles along the real 10 m wind', async ({ page }) => {
     const deltaLon = (next[0] ?? 0) - wind.lon;
     const deltaLat = (next[1] ?? 0) - wind.lat;
     const expectedLon =
-      (wind.u * seconds * speed) /
+      (wind.u * seconds) /
       (metresPerDegree * Math.cos((wind.lat * Math.PI) / 180));
-    const expectedLat = (wind.v * seconds * speed) / metresPerDegree;
+    const expectedLat = (wind.v * seconds) / metresPerDegree;
 
     // Sign first: the belt's direction is the point of the check.
     expect(
@@ -559,7 +565,9 @@ test('animates particles and stops when they are removed', async ({ page }) => {
 
 test('rebuilds both layers after a context loss', async ({ page }) => {
   await page.evaluate(() => {
-    window.__weather?.toggleParticles(true);
+    // The field's colour is what is sampled below; the particles would draw over
+    // it, so the check is that the field comes back, not that a pixel is clean.
+    window.__weather?.toggleParticles(false);
     window.__weather?.field.setOpacity(1);
   });
   // Zoom in on one cell centre: at the default camera a screen pixel spans
@@ -578,8 +586,11 @@ test('rebuilds both layers after a context loss', async ({ page }) => {
   expect(lost).toBe(true);
   await page.waitForTimeout(300);
   await page.evaluate(() => window.__weather?.restoreContext());
-  // The host re-adds the layers once the restored style reports loaded.
+  // The host re-adds the layers once the restored style reports loaded; the
+  // particles come back with the field, so they are taken off again before the
+  // field's own colour is read.
   await page.waitForTimeout(2000);
+  await page.evaluate(() => window.__weather?.toggleParticles(false));
   await settle(page);
 
   const after = await page.evaluate(
@@ -596,6 +607,11 @@ test('rebuilds both layers after a context loss', async ({ page }) => {
       `channel ${i} after restore`,
     ).toBeLessThanOrEqual(10);
   }
+
+  // The frame counter below needs a layer that repaints; the particles are the
+  // one that does, so they go back on now that the field has been read.
+  await page.evaluate(() => window.__weather?.toggleParticles(true));
+  await settle(page);
 
   const layers = await page.evaluate(() => {
     const w = window.__weather;
