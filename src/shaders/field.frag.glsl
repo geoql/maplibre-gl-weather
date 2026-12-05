@@ -34,11 +34,14 @@ void main() {
     discard;
   }
 
-  float alpha = u_opacity * u_fade;
+  // The ramp carries its own alpha: a palette stop such as `#3b82d600` leaves
+  // the basemap showing, so a dry cell can be transparent without a no-data
+  // byte (whose edge would blend through the ramp under bilinear filtering).
+  vec4 tint = texture(u_ramp, vec2(clamp(q, 0.0, 1.0), 0.5));
+  float alpha = u_opacity * u_fade * tint.a;
   if (alpha <= 0.001) {
     discard;
   }
 
-  vec3 rgb = texture(u_ramp, vec2(clamp(q, 0.0, 1.0), 0.5)).rgb;
-  fragColor = vec4(rgb, alpha);
+  fragColor = vec4(tint.rgb, alpha);
 }
