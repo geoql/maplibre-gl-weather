@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.1...v0.2.2) (2026-12-05)
+
+
+### Features
+
+* honour the alpha of a ramp stop ([bfd7a1c](https://github.com/geoql/maplibre-gl-weather/commit/bfd7a1cfdc9deb02773f4d638b8301d53c79d192))
+* honour the alpha of a ramp stop ([9db81d4](https://github.com/geoql/maplibre-gl-weather/commit/9db81d4b69100e0bbcda263a8e3adfbf009c38e2))
+
 ## [0.2.1](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.0...v0.2.1) (2026-12-05)
 
 
