@@ -231,6 +231,10 @@ test('redistributes after an animated zoom, and draws no stale streak', async ({
   // old zoom shows up as an outlier rather than as a threshold someone tuned.
   await page.waitForTimeout(900);
   const baseline = await strokeLengths(page);
+  // The layer's own ceiling for one step: 60 m/s at 8 px/s per m/s over its
+  // 0.05 s frame clamp is 24 px. Nothing honest goes near that; a segment held
+  // over from the previous zoom joins two camera positions and is far longer.
+  const ceiling = Math.max(baseline.max * 2, 26);
   await moveTo(page, INDIA, 7, 0);
   await page.waitForTimeout(600);
   await moveTo(page, INDIA, 3, 700);
@@ -240,6 +244,6 @@ test('redistributes after an animated zoom, and draws no stale streak', async ({
     expect(
       max,
       `frame ${frame}: longest stroke ${max.toFixed(2)} px against a settled ${baseline.max.toFixed(2)} px`,
-    ).toBeLessThanOrEqual(Math.max(baseline.max * 1.5, 2));
+    ).toBeLessThanOrEqual(ceiling);
   }
 });
