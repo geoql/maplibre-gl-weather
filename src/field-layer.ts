@@ -23,7 +23,11 @@ export interface FieldLayerOptions {
   readonly frames: readonly Grid[];
   /** `0` shows `frames[0]`, `1` shows `frames[1]`; defaults to `0`. */
   readonly mix?: number;
-  /** 1..256 hex stops, low → high. */
+  /**
+   * 1..256 hex stops, low → high. A stop's alpha (`#rrggbbaa`, `rgba()`) is
+   * honoured: a transparent stop shows the basemap, so a cell can fade out by
+   * value without a no-data byte.
+   */
   readonly palette: readonly string[];
   /** Overall opacity, `0..1`; defaults to `0.85`. */
   readonly opacity?: number;

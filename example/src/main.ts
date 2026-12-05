@@ -62,9 +62,13 @@ function displayPalette(offset: number, scale: number): string[] {
   const [low, high] = DISPLAY_BAND;
   const byteLow = (low - offset) / scale;
   const byteHigh = (high - offset) / scale;
-  return Array.from({ length: 256 }, (_, byte) =>
-    mixStops((byte - byteLow) / (byteHigh - byteLow)),
-  );
+  return Array.from({ length: 256 }, (_, byte) => {
+    const colour = mixStops((byte - byteLow) / (byteHigh - byteLow));
+    // `?ramp=clear` leaves everything at or under 5 °C transparent, to show a
+    // ramp that carries its own alpha (a dry cell that is no wash at all).
+    const clear = params.get('ramp') === 'clear' && offset + byte * scale <= 5;
+    return clear ? `${colour}00` : colour;
+  });
 }
 
 interface FrameMeta {

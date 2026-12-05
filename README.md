@@ -136,15 +136,15 @@ One field is one `Uint8Array` of `width × height` cells, row-major from the nor
 
 ## `WeatherFieldLayer`
 
-| Option     | Type               | Default                       | Description                                                     |
-| ---------- | ------------------ | ----------------------------- | --------------------------------------------------------------- |
-| `id`       | `string`           | `'maplibre-gl-weather-field'` | Layer id                                                        |
-| `frames`   | `Grid[]`           | —                             | One frame, or two to blend between                              |
-| `mix`      | `number`           | `0`                           | `0` shows `frames[0]`, `1` shows `frames[1]`                    |
-| `palette`  | `string[]`         | —                             | 1..256 stops (`#rgb`, `#rrggbb`, `rgb()`, `rgba()`), low → high |
-| `opacity`  | `number`           | `0.85`                        | Overall opacity                                                 |
-| `fadeRamp` | `[number, number]` | off                           | Zoom range over which the field fades out, when you want it to  |
-| `maxzoom`  | `number`           | `Infinity`                    | Zoom above which the field is not drawn at all                  |
+| Option     | Type               | Default                       | Description                                                                                              |
+| ---------- | ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `id`       | `string`           | `'maplibre-gl-weather-field'` | Layer id                                                                                                 |
+| `frames`   | `Grid[]`           | —                             | One frame, or two to blend between                                                                       |
+| `mix`      | `number`           | `0`                           | `0` shows `frames[0]`, `1` shows `frames[1]`                                                             |
+| `palette`  | `string[]`         | —                             | 1..256 stops (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`), low → high; a stop's alpha is honoured |
+| `opacity`  | `number`           | `0.85`                        | Overall opacity                                                                                          |
+| `fadeRamp` | `[number, number]` | off                           | Zoom range over which the field fades out, when you want it to                                           |
+| `maxzoom`  | `number`           | `Infinity`                    | Zoom above which the field is not drawn at all                                                           |
 
 | Method                    | Description                                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
