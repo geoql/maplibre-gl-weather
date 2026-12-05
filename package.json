@@ -58,14 +58,14 @@
     "deploy:demo": "pnpm run build:demo && pnpm --filter ./example run deploy"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
-    "@commitlint/types": "^21.2.3",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@commitlint/types": "^21.3.0",
     "@playwright/test": "^1.65.2",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "husky": "^9.1.7",
     "is-ci": "^4.1.0",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.6.3",
     "maplibre-gl": "^6.21.0",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:"

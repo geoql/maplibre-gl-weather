@@ -28,6 +28,10 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
+    // Keyed off typed signatures only, so the declaration emit needs no
+    // TypeScript program: that is what lets Vite+ 1.9 build the .d.ts without
+    // the tsgo generator, which now requires TypeScript 7.1.
+    "isolatedDeclarations": true,
     "declaration": true,
     "declarationMap": true
   },
