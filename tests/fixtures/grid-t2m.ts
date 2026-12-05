@@ -21,4 +21,6 @@ export const META = {
 // row 0 = lat 32, row 1 = lat 31, row 2 = lat 30; col 0 = lon 68 … col 3 = lon 71.
 // (70E, 30N) is col 2, row 2 → byte 243 → -12 + 243 × 0.1 = 12.3 °C.
 // (71E, 30N) is byte 255 → no data.
-export const BYTES = Uint8Array.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 243, 255]);
+export const BYTES: Uint8Array = Uint8Array.from([
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 243, 255,
+]);

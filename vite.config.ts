@@ -23,6 +23,9 @@ export default defineConfig({
     format: ['esm'],
     platform: 'neutral',
     sourcemap: true,
+    // Oxc emits the declarations (`isolatedDeclarations` in tsconfig), not the
+    // `tsgo` generator: from Vite+ 1.9 tsgo needs TypeScript 7.1, and 7.1 is
+    // still a beta.
     dts: true,
     // Inline GLSL shader sources as text (tsdown `loader` compatibility).
     loader: {
