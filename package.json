@@ -1,6 +1,6 @@
 {
   "name": "@geoql/maplibre-gl-weather",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": false,
   "description": "MapLibre GL JS globe layers: smooth weather fields and animated wind particles",
   "keywords": [

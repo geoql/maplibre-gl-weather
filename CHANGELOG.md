@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.0...v0.2.1) (2026-12-05)
+
+
+### Documentation
+
+* **readme:** drop the JSR badge, link and install until it is registered ([b76662d](https://github.com/geoql/maplibre-gl-weather/commit/b76662dfa717df81a9d44ef5b103438f85ff6342))
+* **readme:** drop the JSR badge, link and install until it is registered ([f0c0a66](https://github.com/geoql/maplibre-gl-weather/commit/f0c0a664803cf8fcc4d0aca85ed080e047ccd069))
+
 ## [0.2.0](https://github.com/geoql/maplibre-gl-weather/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
