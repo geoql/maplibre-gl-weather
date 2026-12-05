@@ -3,7 +3,6 @@
 Weather fields and animated wind particles for [MapLibre GL JS](https://maplibre.org/) globe projections.
 
 [![npm version](https://img.shields.io/npm/v/@geoql/maplibre-gl-weather.svg)](https://www.npmjs.com/package/@geoql/maplibre-gl-weather)
-[![JSR](https://jsr.io/badges/@geoql/maplibre-gl-weather)](https://jsr.io/@geoql/maplibre-gl-weather)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/@geoql/maplibre-gl-weather)](https://bundlephobia.com/package/@geoql/maplibre-gl-weather)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -11,7 +10,7 @@ Weather fields and animated wind particles for [MapLibre GL JS](https://maplibre
 [![tsdown](https://img.shields.io/badge/bundler-tsdown-3178c6)](https://tsdown.dev/)
 [![typescript](https://img.shields.io/npm/dependency-version/@geoql/maplibre-gl-weather/dev/typescript?logo=TypeScript)](https://www.typescriptlang.org/)
 
-**[Live demo](https://maplibre-gl-weather.geoql.in/?utm_source=github&utm_medium=readme&utm_campaign=maplibre-gl-weather)** · [npm](https://www.npmjs.com/package/@geoql/maplibre-gl-weather) · [JSR](https://jsr.io/@geoql/maplibre-gl-weather)
+**[Live demo](https://maplibre-gl-weather.geoql.in/?utm_source=github&utm_medium=readme&utm_campaign=maplibre-gl-weather)** · [npm](https://www.npmjs.com/package/@geoql/maplibre-gl-weather)
 
 Two MapLibre custom layers and the grid decoder they share:
 
@@ -56,9 +55,6 @@ pnpm add @geoql/maplibre-gl-weather maplibre-gl
 
 # yarn
 yarn add @geoql/maplibre-gl-weather maplibre-gl
-
-# JSR
-pnpm dlx jsr add @geoql/maplibre-gl-weather
 ```
 
 ## Usage
