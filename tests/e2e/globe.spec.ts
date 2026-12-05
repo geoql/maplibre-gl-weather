@@ -594,20 +594,32 @@ test('rebuilds both layers after a context loss', async ({ page }) => {
   await page.evaluate(() => window.__weather?.toggleParticles(false));
   await settle(page);
 
-  const after = await page.evaluate(
-    () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
-  );
   const value = await page.evaluate(
     () => window.__weather?.field.valueAt(70.125, 29.875) ?? null,
   );
   const byte = Math.round(((value ?? 0) - OFFSET) / SCALE);
   const expected = rampColor(byte);
-  for (let i = 0; i < 3; i += 1) {
-    expect(
-      Math.abs((after[i] ?? 0) - (expected[i] ?? 0)),
-      `channel ${i} after restore`,
-    ).toBeLessThanOrEqual(10);
-  }
+  // A software renderer takes a while to rebuild the textures, so wait for the
+  // colour rather than for a fixed number of milliseconds: the property under
+  // test is that the field comes back, not how fast.
+  await expect
+    .poll(
+      async () => {
+        const sampled = await page.evaluate(
+          () => window.__weather?.sample(70.125, 29.875) ?? [0, 0, 0, 0],
+        );
+        return Math.max(
+          ...expected.map((channel, i) =>
+            Math.abs((sampled[i] ?? 0) - channel),
+          ),
+        );
+      },
+      {
+        timeout: 20_000,
+        message: 'the field is drawn again after the restore',
+      },
+    )
+    .toBeLessThanOrEqual(10);
 
   // The frame counter below needs a layer that repaints; the particles are the
   // one that does, so they go back on now that the field has been read.

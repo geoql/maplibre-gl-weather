@@ -50,6 +50,23 @@ function rampColor(byte: number): [number, number, number] {
 /** A land point in India, on the demo's own forecast. */
 const POINT: readonly [number, number] = [77.2, 28.6];
 
+/** The grid the demo's snapshot is on. */
+const LON_MIN = -180;
+const LAT_MAX = 90;
+const STEP = 0.25;
+
+/**
+ * The centre of the cell this point falls in. Sampled there, the shader's
+ * bilinear filter reads one cell exactly, so the pixel can be compared with the
+ * cell's own value; at a cell edge the pixel is a blend and the comparison would
+ * be measuring the interpolation instead.
+ */
+function cellCentre(lon: number, lat: number): [number, number] {
+  const column = Math.floor((lon - LON_MIN) / STEP);
+  const row = Math.floor((LAT_MAX - lat) / STEP);
+  return [LON_MIN + (column + 0.5) * STEP, LAT_MAX - (row + 0.5) * STEP];
+}
+
 async function open(page: Page): Promise<void> {
   await page.route('https://tiles.maps.eox.at/**', (route) =>
     route.fulfill({
@@ -102,10 +119,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('draws the field at every zoom the map allows', async ({ page }) => {
+  const [lon, lat] = cellCentre(POINT[0], POINT[1]);
   for (const zoom of [3, 6, 9, 12]) {
     await page.evaluate(
-      ([lon, lat, z]) => window.__weather?.jump([lon ?? 0, lat ?? 0], z ?? 1),
-      [POINT[0], POINT[1], zoom],
+      ([x, y, z]) => window.__weather?.jump([x ?? 0, y ?? 0], z ?? 1),
+      [lon, lat, zoom],
     );
     await page.waitForTimeout(500);
     const shot = await readCentre(page);
