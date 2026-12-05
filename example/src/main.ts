@@ -372,7 +372,6 @@ async function setup(): Promise<void> {
       manifest.frames[0]?.scale ?? 0.5,
     ),
     opacity: 0.85,
-    fadeRamp: [6, 9],
   });
   const streaks = new WindParticleLayer({
     u: windU,
