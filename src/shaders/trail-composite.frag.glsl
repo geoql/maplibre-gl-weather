@@ -4,9 +4,12 @@ precision highp float;
 // premultiplied colour, so the source factor is ONE.
 in vec2 v_uv;
 uniform sampler2D u_trail;
+// The layer's run-time opacity (setOpacity): it scales the premultiplied
+// colour as a whole, so the trails dim without being dropped.
+uniform float u_opacity;
 
 out highp vec4 fragColor;
 
 void main() {
-  fragColor = texture(u_trail, v_uv);
+  fragColor = texture(u_trail, v_uv) * u_opacity;
 }
