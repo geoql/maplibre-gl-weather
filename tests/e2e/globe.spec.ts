@@ -10,6 +10,7 @@ interface WeatherDebug {
     getCanvas(): HTMLCanvasElement;
     once(event: string, listener: () => void): void;
     getCenter(): { lng: number; lat: number };
+    setCenter(centre: [number, number] | { lng: number; lat: number }): void;
   };
   pointer: [number, number] | null;
   field: {
@@ -28,6 +29,7 @@ interface WeatherDebug {
       seconds: number,
     ): readonly [number, number];
     readStates(limit?: number): Float32Array;
+    setOpacity(opacity: number): void;
   };
   setMix(mix: number): void;
   sample(lon: number, lat: number): [number, number, number, number];
