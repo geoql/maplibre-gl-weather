@@ -106,3 +106,31 @@ describe('WindParticleLayer advection', () => {
     expect(layer.id).toBe('maplibre-gl-weather-particles');
   });
 });
+
+describe('WindParticleLayer opacity', () => {
+  const layer = (): WindParticleLayer =>
+    new WindParticleLayer({ id: 'wind', u: wind(5), v: wind(0) });
+
+  it('starts fully opaque', () => {
+    expect(layer().getOpacity()).toBe(1);
+  });
+
+  it('takes a new opacity at run time, clamped to 0..1', () => {
+    const particles = layer();
+    particles.setOpacity(0.4);
+    expect(particles.getOpacity()).toBe(0.4);
+    particles.setOpacity(1.7);
+    expect(particles.getOpacity()).toBe(1);
+    particles.setOpacity(-2);
+    expect(particles.getOpacity()).toBe(0);
+  });
+
+  it('repaints the map it is on when the opacity changes', () => {
+    const particles = layer();
+    let repaints = 0;
+    const map = { triggerRepaint: () => (repaints += 1) };
+    Object.assign(particles, { map });
+    particles.setOpacity(0.5);
+    expect(repaints).toBe(1);
+  });
+});

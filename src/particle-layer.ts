@@ -3,6 +3,7 @@ import type {
   CustomRenderMethodInput,
   Map as MaplibreMap,
 } from 'maplibre-gl';
+import { cameraMotion } from './camera';
 import { link } from './gl';
 import { parseColor } from './palette';
 import { globeProgramSource } from './projection';
@@ -64,18 +65,24 @@ interface Camera {
   lon: number;
   lat: number;
   zoom: number;
+  /** When the camera was read, in ms. */
+  at: number;
+}
+
+/** A clock for frame times, also where `performance` is absent (tests). */
+const nowMs = (): number =>
+  typeof performance === 'undefined' ? Date.now() : performance.now();
+
+/** The view the trail buffer was last drawn in. */
+interface TrailView extends Camera {
+  /** Bearing and pitch: any change turns the screen, so the trails go. */
+  turn: string;
 }
 
 const STATE_ATTRIBUTE = 0;
 const PREV_ATTRIBUTE = 1;
 const CORNER_ATTRIBUTE = 2;
 
-/**
- * A camera change this large, in zoom levels plus screen widths, reseeds every
- * particle at once: a zoom of more than a quarter level, or a pan of a quarter of
- * the canvas.
- */
-const RESEED_JUMP = 0.25;
 /**
  * While the camera keeps moving, reseed at least this often, in frames. A zoom
  * that never pauses would otherwise keep the particles bunched in the area the
@@ -195,7 +202,8 @@ export class WindParticleLayer implements CustomLayerInterface {
   private readonly windTextures: (WebGLTexture | null)[] = [null, null];
   private readonly uploaded: (Grid | null)[] = [null, null];
   private lastTime = 0;
-  private lastView = '';
+  private lastView: TrailView | null = null;
+  private opacity = 1;
   private lastCamera: Camera | null = null;
   private movingFrames = 0;
   private reseedPending = false;
@@ -224,6 +232,20 @@ export class WindParticleLayer implements CustomLayerInterface {
   }
 
   /** Replace the wind grids. `u` and `v` must share one grid. */
+  /**
+   * Set the opacity of the particles, `0`–`1`, at run time: it scales the
+   * colour's own alpha and `fade`, and keeps the particles and their trails.
+   */
+  setOpacity(value: number): void {
+    this.opacity = clamp(value, 0, 1);
+    this.map?.triggerRepaint();
+  }
+
+  /** The opacity set with {@link WindParticleLayer.setOpacity}, `1` by default. */
+  getOpacity(): number {
+    return this.opacity;
+  }
+
   setWind(u: Grid, v: Grid): void {
     this.assertSameGrid(u, v);
     this.u = u;
@@ -489,6 +511,7 @@ export class WindParticleLayer implements CustomLayerInterface {
 
     gl.useProgram(composite.program);
     gl.uniform1i(composite.uniforms['u_trail'] ?? null, 0);
+    gl.uniform1f(composite.uniforms['u_opacity'] ?? null, this.opacity);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.trailTexture);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -530,21 +553,25 @@ export class WindParticleLayer implements CustomLayerInterface {
       lon: centre.lng,
       lat: centre.lat,
       zoom: map.getZoom(),
+      at: nowMs(),
     };
     const last = this.lastCamera;
     this.lastCamera = camera;
     if (!last) return;
 
-    const zoomDelta = Math.abs(camera.zoom - last.zoom);
-    const panFraction = this.panFraction(last, camera);
-    const change = zoomDelta + panFraction;
+    const motion = cameraMotion(
+      Math.abs(camera.zoom - last.zoom),
+      this.panFraction(last, camera),
+      (camera.at - last.at) / 1000,
+    );
 
-    if (change >= RESEED_JUMP) {
+    if (motion === 'jump') {
       this.reseedPending = true;
       this.movingFrames = 0;
       return;
     }
-    if (change > 5e-4) {
+    // A slow drift (a globe turning on its own) is `still`: see `SLOW_PAN_PER_SECOND`.
+    if (motion === 'moving') {
       this.movingFrames += 1;
       if (this.movingFrames >= RESEED_FRAMES) {
         this.reseedPending = true;
@@ -587,15 +614,32 @@ export class WindParticleLayer implements CustomLayerInterface {
     return [west, south, east, north];
   }
 
-  /** `true` when the camera moved since the last frame, so the trails are stale. */
+  /**
+   * `true` when the camera moved enough since the last frame that the trails
+   * are stale: any zoom, bearing or pitch change, or a pan at
+   * `SLOW_PAN_PER_SECOND` or faster. A slow drift keeps them, so a slowly turning globe still shows flow.
+   */
   private hasMoved(): boolean {
     const map = this.map;
     if (!map) return false;
     const centre = map.getCenter();
-    const key = `${centre.lng}|${centre.lat}|${map.getZoom()}|${map.getBearing()}|${map.getPitch()}`;
-    if (key === this.lastView) return false;
-    this.lastView = key;
-    return true;
+    const view: TrailView = {
+      lon: centre.lng,
+      lat: centre.lat,
+      zoom: map.getZoom(),
+      at: nowMs(),
+      turn: `${map.getBearing()}|${map.getPitch()}`,
+    };
+    const last = this.lastView;
+    this.lastView = view;
+    if (!last) return true;
+    if (view.turn !== last.turn) return true;
+    const motion = cameraMotion(
+      Math.abs(view.zoom - last.zoom),
+      this.panFraction(last, view),
+      (view.at - last.at) / 1000,
+    );
+    return motion !== 'still';
   }
 
   private canvasWidth(): number {
@@ -770,7 +814,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       gl,
       quadVertex,
       trailCompositeFragment,
-      ['u_trail'],
+      ['u_trail', 'u_opacity'],
     );
   }
 

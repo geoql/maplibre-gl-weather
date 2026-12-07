@@ -261,3 +261,148 @@ test('builds trails, and clears them when the camera moves', async ({
     cleared * (software ? 1.1 : 1.5),
   );
 });
+
+/**
+ * Mean streak length, in device pixels: the lit ink over the particles that
+ * are on screen and on the near side of the globe. One frame's stroke lights
+ * two or three pixels per particle; a trail lights many more.
+ */
+const streak = (page: Page, background: number): Promise<number> =>
+  Promise.all([
+    lit(page).then((ink) => Math.max(0, ink - background)),
+    page.evaluate(() => {
+      const weather = window.__weather;
+      if (!weather) return 1;
+      const map = weather.map;
+      const canvas = map.getCanvas();
+      const states = weather.particles.readStates();
+      let visible = 0;
+      for (let i = 0; i < states.length / 4; i += 1) {
+        const lon = states[i * 4] ?? 0;
+        const lat = states[i * 4 + 1] ?? 0;
+        if ((states[i * 4 + 2] ?? 0) <= 0) continue;
+        const at = map.project([lon, lat]);
+        if (at.x < 0 || at.y < 0) continue;
+        if (at.x >= canvas.clientWidth || at.y >= canvas.clientHeight) continue;
+        // The far side projects onto the disc too; unproject proves the side.
+        const back = map.unproject([at.x, at.y]);
+        if (Math.abs(back.lng - lon) > 0.5 || Math.abs(back.lat - lat) > 0.5)
+          continue;
+        visible += 1;
+      }
+      return Math.max(1, visible);
+    }),
+  ]).then(([ink, visible]) => ink / visible);
+
+/**
+ * What is lit without any particle: the sky and the globe's rim glow are
+ * bright too, and at a low zoom they are most of the canvas.
+ */
+const background = async (page: Page): Promise<number> => {
+  await page.evaluate(() => window.__weather?.toggleParticles(false));
+  await page.waitForTimeout(300);
+  const ink = await lit(page);
+  await page.evaluate(() => window.__weather?.toggleParticles(true));
+  return ink;
+};
+
+/** Three samples 300 ms apart, averaged. */
+const meanStreak = async (page: Page, background: number): Promise<number> => {
+  let sum = 0;
+  for (let i = 0; i < 3; i += 1) {
+    sum += await streak(page, background);
+    await page.waitForTimeout(300);
+  }
+  return sum / 3;
+};
+
+test('keeps the trails while the globe turns slowly on its own', async ({
+  page,
+}) => {
+  await page.evaluate(() => window.__weather?.field.setOpacity(0));
+  // The two opening zooms of a host: a phone-sized and a desktop-sized globe.
+  for (const zoom of [1.2, 2.6]) {
+    await page.evaluate(
+      (z) => window.__weather?.jump([70, 15], z) ?? Promise.resolve(),
+      zoom,
+    );
+    const sky = await background(page);
+    // Measured: the ink peaks about a second after a reseed and then settles
+    // over several seconds, so both sides are read once it has settled.
+    await page.waitForTimeout(4000);
+    const still = await meanStreak(page, sky);
+    // Turn at 1.2° of longitude a second, one camera step per frame, the way
+    // a host's opening turn does, and measure while it turns.
+    await page.evaluate(() => {
+      const map = window.__weather?.map;
+      if (!map) return;
+      const target = window as unknown as { turning: boolean };
+      target.turning = true;
+      let last = performance.now();
+      const step = (now: number): void => {
+        const centre = map.getCenter();
+        map.setCenter([centre.lng + (1.2 * (now - last)) / 1000, centre.lat]);
+        last = now;
+        if (target.turning) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    await page.waitForTimeout(3000);
+    const turning = await meanStreak(page, sky);
+    await page.evaluate(() => {
+      (window as unknown as { turning: boolean }).turning = false;
+    });
+    expect(
+      turning,
+      `z${zoom}: streak ${turning.toFixed(1)} px turning, ${still.toFixed(1)} px still`,
+    ).toBeGreaterThanOrEqual(still * 0.6);
+  }
+});
+
+test('a drag still clears the trails at once', async ({ page }) => {
+  await page.evaluate(() => window.__weather?.field.setOpacity(0));
+  await page.evaluate(() => window.__weather?.jump([70, 15], 3));
+  await page.waitForTimeout(2000);
+  const settled = await lit(page);
+  // A fast drag, 80 px a frame for eight frames (a fast flick at any frame
+  // rate, still under the quarter-screen jump), then read the next frame.
+  await page.evaluate(async () => {
+    const map = window.__weather?.map;
+    if (!map) return;
+    for (let i = 0; i < 8; i += 1) {
+      const now = map.getCenter();
+      const centre = map.project([now.lng, now.lat]);
+      map.setCenter(map.unproject([centre.x + 80, centre.y]));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    }
+  });
+  const dragged = await lit(page);
+  expect(
+    dragged,
+    `dragged ${Math.round(dragged)} against settled ${Math.round(settled)}`,
+  ).toBeLessThan(settled * (software ? 0.9 : 0.5));
+});
+
+test('setOpacity dims the particles at once, without dropping their trails', async ({
+  page,
+}) => {
+  await page.evaluate(() => window.__weather?.field.setOpacity(0));
+  await page.evaluate(() => window.__weather?.jump([70, 15], 3));
+  const sky = await background(page);
+  await page.waitForTimeout(4000);
+  // The opacity applies where the trails are put on the map, so it acts on
+  // the next frame: a few frames apart, the wind itself has not changed.
+  const full = (await lit(page)) - sky;
+  await page.evaluate(() => window.__weather?.particles.setOpacity(0.1));
+  await page.waitForTimeout(200);
+  const dim = (await lit(page)) - sky;
+  await page.evaluate(() => window.__weather?.particles.setOpacity(1));
+  await page.waitForTimeout(200);
+  const back = (await lit(page)) - sky;
+  // Lit means brighter than a third of white: at a tenth almost no stroke
+  // stays above it; back at full, the same trails are there again.
+  expect(dim, `dim ${dim} against full ${full}`).toBeLessThan(full * 0.3);
+  expect(back, `back ${back} against full ${full}`).toBeGreaterThan(full * 0.8);
+});

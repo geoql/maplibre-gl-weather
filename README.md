@@ -170,10 +170,12 @@ One field is one `Uint8Array` of `width × height` cells, row-major from the nor
 | --------------------------- | ----------------------------------------- |
 | `setWind(u, v)`             | Replace the wind grids                    |
 | `advect(lon, lat, seconds)` | Move one point along the wind, in degrees |
+| `setOpacity(opacity)`       | Set the opacity at run time, `0`–`1`      |
+| `getOpacity()`              | The opacity set with `setOpacity`         |
 
 `advect` is the geographic twin of the GPU advection: real wind, real seconds, so longitude wraps at the antimeridian, latitude clamps at ±85°, and a cell with no wind leaves the particle where it is. It is exported so a hover readout, a test or a tooltip can ask the wind a question without reading the screen.
 
-On screen the layer deliberately moves faster than real time: a 10 m/s wind crosses about 80 CSS pixels a second at every zoom, because the step is taken from the map's own scale (`map.project`) rather than from metres. Without that a 10 m/s wind would move a fraction of a pixel a frame at z5 and the field would look frozen. Each particle draws one frame's stroke into an offscreen buffer that fades over `trail` seconds, so the streaks are accumulated history and never a single long line; the buffer is dropped whenever the camera moves.
+On screen the layer deliberately moves faster than real time: a 10 m/s wind crosses about 80 CSS pixels a second at every zoom, because the step is taken from the map's own scale (`map.project`) rather than from metres. Without that a 10 m/s wind would move a fraction of a pixel a frame at z5 and the field would look frozen. Each particle draws one frame's stroke into an offscreen buffer that fades over `trail` seconds, so the streaks are accumulated history and never a single long line; the buffer is dropped whenever the camera moves, except for a slow drift (slower than 0.06 of the canvas diagonal a second, with no zoom, bearing or pitch change), so a globe that turns slowly on its own keeps its streaks. `setOpacity` scales the trails where they are put on the map, so it dims the streaks at once without dropping them.
 
 ## How it works
 
