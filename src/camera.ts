@@ -15,17 +15,21 @@
 export const RESEED_JUMP = 0.25;
 
 /**
- * A pan below this fraction of the canvas diagonal per frame, with no zoom,
+ * A pan slower than this, in canvas diagonals per second, with no zoom,
  * bearing or pitch change, is a drift: trails and particles are kept.
  *
- * Fixed from the slowest motion a host makes on its own: a globe turning at
- * 1.2° of longitude a second moves 512·2^z/360 px per degree at the equator,
- * so at z1.2 on a 393×852 phone and z2.6 on a 1440×900 desktop it pans
- * 7×10⁻⁵ and 1×10⁻⁴ of the diagonal per 60 Hz frame (twice that at 30 Hz).
- * 0.002 keeps ten times that headroom, and stays under a finger or mouse drag,
- * which moves at least 5 px a frame (0.005 of a desktop diagonal).
+ * It is a speed, not a step per frame, so a slow frame (a software renderer
+ * draws a few a second) does not turn a drift into a move. Fixed from the
+ * slowest motion a host makes on its own: a globe turning at 1.2° of
+ * longitude a second moves 512·2^z/360 px per degree at the equator, so at
+ * z1.2 on a 393×852 phone and z2.6 on a 1440×900 desktop it pans 0.004 and
+ * 0.006 of the diagonal a second. 0.06 keeps ten times that headroom and stays
+ * under a finger or mouse drag of 5 px a frame at 60 Hz (0.18 a second).
  */
-export const SLOW_PAN = 0.002;
+export const SLOW_PAN_PER_SECOND = 0.06;
+
+/** The shortest frame the speed is taken over, so a burst cannot divide by 0. */
+const MIN_FRAME_SECONDS = 1 / 240;
 
 /** A zoom change smaller than this, in levels, is float noise, not a zoom. */
 const ZOOM_EPSILON = 1e-6;
@@ -38,12 +42,15 @@ export type CameraMotion = 'still' | 'moving' | 'jump';
  *
  * @param zoomDelta - Absolute zoom change since the last frame, in levels.
  * @param panFraction - Screen distance the centre moved, over the canvas diagonal.
+ * @param seconds - Time since the last frame.
  */
 export function cameraMotion(
   zoomDelta: number,
   panFraction: number,
+  seconds: number,
 ): CameraMotion {
   if (zoomDelta + panFraction >= RESEED_JUMP) return 'jump';
-  if (zoomDelta > ZOOM_EPSILON || panFraction >= SLOW_PAN) return 'moving';
-  return 'still';
+  if (zoomDelta > ZOOM_EPSILON) return 'moving';
+  const speed = panFraction / Math.max(seconds, MIN_FRAME_SECONDS);
+  return speed >= SLOW_PAN_PER_SECOND ? 'moving' : 'still';
 }

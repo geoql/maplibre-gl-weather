@@ -18,30 +18,33 @@ const turnFrame = (
   (pxPerDegree(zoom) * degreesPerSecond) / hz / diagonal(width, height);
 
 describe('cameraMotion', () => {
-  it('a slowly turning globe is still, on a phone and a desktop, at 60 and 30 Hz', () => {
-    for (const hz of [60, 30]) {
+  it('a slowly turning globe is still on a phone and a desktop, at 60, 30 and 3 Hz', () => {
+    // 3 Hz is a software renderer: a slow frame must not make a drift a move.
+    for (const hz of [60, 30, 3]) {
       // Phone 393×852 at z1.2; desktop 1440×900 at z2.6; 1.2° a second.
-      expect(cameraMotion(0, turnFrame(1.2, 1.2, hz, 393, 852))).toBe('still');
-      expect(cameraMotion(0, turnFrame(2.6, 1.2, hz, 1440, 900))).toBe('still');
+      const phone = turnFrame(1.2, 1.2, hz, 393, 852);
+      const desk = turnFrame(2.6, 1.2, hz, 1440, 900);
+      expect(cameraMotion(0, phone, 1 / hz)).toBe('still');
+      expect(cameraMotion(0, desk, 1 / hz)).toBe('still');
     }
   });
 
-  it('a drag of 5 px a frame on a desktop is a move', () => {
-    expect(cameraMotion(0, 5 / diagonal(1440, 900))).toBe('moving');
+  it('a drag of 5 px a frame at 60 Hz on a desktop is a move', () => {
+    expect(cameraMotion(0, 5 / diagonal(1440, 900), 1 / 60)).toBe('moving');
   });
 
   it('any zoom is a move, however slow the pan', () => {
-    expect(cameraMotion(0.01, 0)).toBe('moving');
-    expect(cameraMotion(0.001, 1e-5)).toBe('moving');
+    expect(cameraMotion(0.01, 0, 1 / 60)).toBe('moving');
+    expect(cameraMotion(0.001, 1e-5, 1)).toBe('moving');
   });
 
   it('a quarter level of zoom or a quarter of the screen is a jump', () => {
-    expect(cameraMotion(0.25, 0)).toBe('jump');
-    expect(cameraMotion(0, 0.25)).toBe('jump');
-    expect(cameraMotion(0.2, 0.1)).toBe('jump');
+    expect(cameraMotion(0.25, 0, 1 / 60)).toBe('jump');
+    expect(cameraMotion(0, 0.25, 1)).toBe('jump');
+    expect(cameraMotion(0.2, 0.1, 1 / 60)).toBe('jump');
   });
 
-  it('no change at all is still', () => {
-    expect(cameraMotion(0, 0)).toBe('still');
+  it('no change at all is still, even over no time', () => {
+    expect(cameraMotion(0, 0, 0)).toBe('still');
   });
 });

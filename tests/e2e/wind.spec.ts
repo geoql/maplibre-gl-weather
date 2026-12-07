@@ -364,14 +364,15 @@ test('a drag still clears the trails at once', async ({ page }) => {
   await page.evaluate(() => window.__weather?.jump([70, 15], 3));
   await page.waitForTimeout(2000);
   const settled = await lit(page);
-  // A drag of 20 px a frame for eight frames, then read the very next frame.
+  // A fast drag, 80 px a frame for eight frames (a fast flick at any frame
+  // rate, still under the quarter-screen jump), then read the next frame.
   await page.evaluate(async () => {
     const map = window.__weather?.map;
     if (!map) return;
     for (let i = 0; i < 8; i += 1) {
       const now = map.getCenter();
       const centre = map.project([now.lng, now.lat]);
-      map.setCenter(map.unproject([centre.x + 20, centre.y]));
+      map.setCenter(map.unproject([centre.x + 80, centre.y]));
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );

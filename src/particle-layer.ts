@@ -65,7 +65,13 @@ interface Camera {
   lon: number;
   lat: number;
   zoom: number;
+  /** When the camera was read, in ms. */
+  at: number;
 }
+
+/** A clock for frame times, also where `performance` is absent (tests). */
+const nowMs = (): number =>
+  typeof performance === 'undefined' ? Date.now() : performance.now();
 
 /** The view the trail buffer was last drawn in. */
 interface TrailView extends Camera {
@@ -547,6 +553,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       lon: centre.lng,
       lat: centre.lat,
       zoom: map.getZoom(),
+      at: nowMs(),
     };
     const last = this.lastCamera;
     this.lastCamera = camera;
@@ -555,6 +562,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     const motion = cameraMotion(
       Math.abs(camera.zoom - last.zoom),
       this.panFraction(last, camera),
+      (camera.at - last.at) / 1000,
     );
 
     if (motion === 'jump') {
@@ -562,7 +570,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       this.movingFrames = 0;
       return;
     }
-    // A slow drift (a globe turning on its own) is `still`: see `SLOW_PAN`.
+    // A slow drift (a globe turning on its own) is `still`: see `SLOW_PAN_PER_SECOND`.
     if (motion === 'moving') {
       this.movingFrames += 1;
       if (this.movingFrames >= RESEED_FRAMES) {
@@ -608,8 +616,8 @@ export class WindParticleLayer implements CustomLayerInterface {
 
   /**
    * `true` when the camera moved enough since the last frame that the trails
-   * are stale: any zoom, bearing or pitch change, or a pan of `SLOW_PAN` or
-   * more. A slow drift keeps them, so a slowly turning globe still shows flow.
+   * are stale: any zoom, bearing or pitch change, or a pan at
+   * `SLOW_PAN_PER_SECOND` or faster. A slow drift keeps them, so a slowly turning globe still shows flow.
    */
   private hasMoved(): boolean {
     const map = this.map;
@@ -619,6 +627,7 @@ export class WindParticleLayer implements CustomLayerInterface {
       lon: centre.lng,
       lat: centre.lat,
       zoom: map.getZoom(),
+      at: nowMs(),
       turn: `${map.getBearing()}|${map.getPitch()}`,
     };
     const last = this.lastView;
@@ -628,6 +637,7 @@ export class WindParticleLayer implements CustomLayerInterface {
     const motion = cameraMotion(
       Math.abs(view.zoom - last.zoom),
       this.panFraction(last, view),
+      (view.at - last.at) / 1000,
     );
     return motion !== 'still';
   }
