@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.3](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.2...v0.2.3) (2026-12-07)
+
+
+### Features
+
+* run-time opacity for the wind particle layer ([4c57efa](https://github.com/geoql/maplibre-gl-weather/commit/4c57efa89f2631597b7453e309bb7a3143577635))
+
+
+### Bug Fixes
+
+* keep wind trails while the camera drifts slowly ([5b257e0](https://github.com/geoql/maplibre-gl-weather/commit/5b257e06aad106b1bb3b4c9eb9c9702009fe3b03))
+* keep wind trails while the camera drifts slowly, and run-time particle opacity ([d9a280c](https://github.com/geoql/maplibre-gl-weather/commit/d9a280c68bb39cf10c310d7add4714381a12da81))
+* measure a slow drift as a speed, so a slow frame stays a drift ([c392107](https://github.com/geoql/maplibre-gl-weather/commit/c3921077eb1750eaf2886fe9ec86beac9dc568ea))
+
 ## [0.2.2](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.1...v0.2.2) (2026-12-05)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@geoql/maplibre-gl-weather",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "exports": "./dist/index.js",
   "publish": {
     "include": [
