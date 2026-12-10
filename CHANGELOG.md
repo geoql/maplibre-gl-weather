@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.4](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.3...v0.2.4) (2026-12-10)
+
+
+### Miscellaneous
+
+* **deps:** take the newest released dependencies ([163eaae](https://github.com/geoql/maplibre-gl-weather/commit/163eaae463a0b2da6a0862d5db1a87571cfad08b))
+* **deps:** take the newest released dependencies ([9e1e596](https://github.com/geoql/maplibre-gl-weather/commit/9e1e596cbf62139a88b69312ab7d9d87f2b57e8c))
+* **deps:** vite-plus 1.10.0 with the core it requires ([89d9d72](https://github.com/geoql/maplibre-gl-weather/commit/89d9d729003c491513e175b95ef424b3e3cc2902))
+
 ## [0.2.3](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.2...v0.2.3) (2026-12-07)
 
 
