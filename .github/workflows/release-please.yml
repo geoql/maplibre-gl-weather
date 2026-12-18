@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Release Please
         id: release
-        uses: googleapis/release-please-action@v5.0.0
+        uses: googleapis/release-please-action@v5.0.3
         with:
           # Same token as the sibling geoql repos. The fallback keeps a repo
           # that has not been given the PAT yet from failing every push. A
