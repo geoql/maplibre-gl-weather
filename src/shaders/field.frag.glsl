@@ -1,6 +1,7 @@
 precision highp float;
 
 in vec2 v_merc;
+in float v_pole;
 
 uniform sampler2D u_frame_a;
 uniform sampler2D u_frame_b;
@@ -14,10 +15,16 @@ uniform vec2 u_uv_scale;  // 1 / (width × step), 1 / (height × step)
 out highp vec4 fragColor;
 
 const float WEATHER_PI = 3.141592653589793;
+// The last parallel of web mercator, where the globe's polar cap begins.
+const float MERCATOR_LIMIT = 85.0511287798;
 
 void main() {
   // Inverse mercator: the globe's y runs 0 at the north pole to 1 at the south.
   float lat = degrees(atan(sinh(WEATHER_PI * (1.0 - 2.0 * v_merc.y))));
+  // Inside the polar cap the latitude runs on from the limit to the pole.
+  if (v_pole != 0.0) {
+    lat = sign(v_pole) * mix(MERCATOR_LIMIT, 90.0, abs(v_pole));
+  }
   float lon = v_merc.x * 360.0 - 180.0;
 
   vec2 uv = vec2(

@@ -489,23 +489,70 @@ test('fills the polar cap instead of leaving a hole', async ({ page }) => {
   expect(delta).toBeGreaterThan(25);
   expect(Math.max(...withField.slice(0, 3))).toBeGreaterThan(40);
 
-  // Above the Web Mercator limit the globe's y clamps to its north edge, so the
-  // cap is painted from the northern band of the grid (rows 18–22 here). It is
-  // not row 0, not the south edge and not the basemap.
-  const edge = await page.evaluate(() => {
-    const w = window.__weather;
-    if (!w) return [];
-    const bytes: number[] = [];
-    for (let lat = 85.25; lat >= 84; lat -= 0.25) {
-      const value = w.field.valueAt(0, lat);
-      if (value !== null) bytes.push(Math.round((value + 80) / 0.5));
-    }
-    return bytes;
-  });
-  expect(edge.length).toBeGreaterThan(3);
+  // The cap is painted from the grid's own rows up to the pole, not from the
+  // 85 degree row and not from the basemap: the pixel must be the colour of the
+  // grid's value at the point sampled.
+  const grid = await page.evaluate(
+    () => window.__weather?.field.valueAt(0, 89.5) ?? null,
+  );
+  expect(grid).not.toBeNull();
   const cap = nearestByte(withField);
-  expect(cap).toBeGreaterThanOrEqual(Math.min(...edge) - 2);
-  expect(cap).toBeLessThanOrEqual(Math.max(...edge) + 2);
+  const expected = Math.round(((grid ?? 0) - OFFSET) / SCALE);
+  expect(Math.abs(cap - expected)).toBeLessThanOrEqual(3);
+});
+
+test('draws the cap with the latitude it is at, not a fan of the 85° row', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.__weather?.toggleParticles(false);
+    window.__weather?.field.setOpacity(1);
+  });
+  // The pole straight on, close enough that the whole cap is in view.
+  await page.evaluate(async () => {
+    await window.__weather?.jump([0, 90], 2.2);
+  });
+  await page.evaluate(() => window.__weather?.setMix(0));
+  await settle(page);
+
+  // The cap spans 85.05° to 90°, and the GFS grid has a row every 0.25° up to
+  // the pole. A point at 89.5° or 88° must show the grid's own value there. A
+  // cap stretched from the 85.05° row instead gives each longitude the value it
+  // has at 85.05°, a wedge per longitude that meets at the pole.
+  const lo = Math.round((BAND[0] - OFFSET) / SCALE);
+  const hi = Math.round((BAND[1] - OFFSET) / SCALE);
+  const misses: string[] = [];
+  for (const lat of [89.5, 88]) {
+    for (let lon = -165; lon < 180; lon += 30) {
+      const point = await page.evaluate(
+        ([x, y]) => {
+          const w = window.__weather;
+          return {
+            pixel: w?.sample(x ?? 0, y ?? 0) ?? [0, 0, 0, 0],
+            value: w?.field.valueAt(x ?? 0, y ?? 0) ?? null,
+          };
+        },
+        [lon, lat],
+      );
+      expect(
+        point.value,
+        `the grid has a value at ${lon}, ${lat}`,
+      ).not.toBeNull();
+      // The colour the ramp gives that grid byte (the band's ends hold past
+      // it), against the pixel drawn: a few levels of rounding, no more.
+      const byte = Math.round(((point.value ?? 0) - OFFSET) / SCALE);
+      const colour = rampColor(Math.min(Math.max(byte, lo), hi));
+      const off = Math.max(
+        ...colour.map((c, i) => Math.abs(c - (point.pixel[i] ?? 0))),
+      );
+      if (off > 12) {
+        misses.push(
+          `${lon}, ${lat}: drew rgb(${point.pixel.slice(0, 3)}), the grid's ${point.value} °C is rgb(${colour})`,
+        );
+      }
+    }
+  }
+  expect(misses).toEqual([]);
 });
 
 test('animates particles and stops when they are removed', async ({ page }) => {
