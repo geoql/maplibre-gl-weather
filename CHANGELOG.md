@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.5](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.4...v0.2.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **field:** draw the polar cap with the latitude it is at ([f93619d](https://github.com/geoql/maplibre-gl-weather/commit/f93619d47c63251ccbf5b702a95d51e7b02210aa))
+* **field:** draw the polar cap with the latitude it is at ([0c97033](https://github.com/geoql/maplibre-gl-weather/commit/0c97033af0e6c2b91ffc9727f0bf45123d789077))
+
 ## [0.2.4](https://github.com/geoql/maplibre-gl-weather/compare/v0.2.3...v0.2.4) (2026-12-10)
 
 
